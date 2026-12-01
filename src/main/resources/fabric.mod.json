@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "id": "speedruns-mod",
+  "version": "${version}",
+  "name": "Librium Speedruns",
+  "description": "Клиент для прохождения испытаний Librium Speedruns.",
+  "authors": [
+    "Librium Team"
+  ],
+  "contact": {
+    "homepage": "https://libriumhub.com/speedruns"
+  },
+  "license": "All-Rights-Reserved",
+  "icon": "assets/speedruns-mod/icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "com.libriumteam.speedruns_mod.LibriumSpeedrunsMod"
+    ],
+    "client": [
+      "com.libriumteam.speedruns_mod.client.LibriumSpeedrunsModClient"
+    ]
+  },
+  "mixins": [
+    "speedruns-mod.mixins.json",
+    {
+      "config": "speedruns-mod.client.mixins.json",
+      "environment": "client"
+    }
+  ],
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
