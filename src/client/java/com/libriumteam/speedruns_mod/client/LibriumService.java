@@ -15,14 +15,19 @@ public final class LibriumService {
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r,"librium-api"); t.setDaemon(true); return t; });
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     private final Path file = FabricLoader.getInstance().getConfigDir().resolve("librium-speedruns.json");
-    private String access="", refresh="", device="";
-    private long accessUntil, nextPoll, pollEnd;
-    public volatile String site="https://libriumhub.com", api="https://libriumhub.com/api/speedruns", nickname="", code="", message="", runId="", address="", targetId="", targetName="", version="";
-    public volatile boolean busy, connecting, running;
+    private String access="", refresh="";
+    private String resetRunId="", resetRequestId="", resetReason="";
+    private volatile String device="";
+    private volatile int loginGeneration;
+    private long accessUntil;
+    private volatile long nextPoll, pollEnd;
+    public volatile String site="http://localhost:4003", api="http://localhost:4001/speedruns", nickname="", code="", message="", runId="", address="", targetId="", targetName="", version="", projectName="", runStatus="", resetNotice="";
+    public volatile boolean busy, connecting, running, startPending, startFailed, resetPending;
+    public volatile long elapsedMilliseconds;
     public volatile long startNanos, stoppedNanos;
     public volatile int initialTargetCount;
     private LibriumService() { load(); if (!refresh.isEmpty()) submit(this::restore); }
-    private void load() { try { if(Files.exists(file)) { JsonObject o=JsonParser.parseString(Files.readString(file)).getAsJsonObject(); site=str(o,"site",site); api=str(o,"api",api); refresh=str(o,"refreshToken",""); } } catch(Exception e) { message="Ошибка чтения настроек"; } }
+    private void load() { try { if(Files.exists(file)) { JsonObject o=JsonParser.parseString(Files.readString(file)).getAsJsonObject(); site=str(o,"site",site); api=str(o,"api",api); refresh=str(o,"refreshToken",""); if(site.equals("https://libriumhub.com") && api.equals("https://libriumhub.com/api/speedruns")){site="http://localhost:4003";api="http://localhost:4001/speedruns";refresh="";} } } catch(Exception e) { message="Ошибка чтения настроек"; } }
     private void save() throws Exception { Files.createDirectories(file.getParent()); JsonObject o=new JsonObject();o.addProperty("site",site);o.addProperty("api",api);o.addProperty("refreshToken",refresh);Files.writeString(file,o.toString()); }
     private static String str(JsonObject o,String key,String fallback) { return o.has(key)&&!o.get(key).isJsonNull()?o.get(key).getAsString():fallback; }
     private JsonObject post(String path,JsonObject body,boolean auth) throws Exception { return request("POST",path,body,auth); }
@@ -32,19 +37,118 @@ public final class LibriumService {
         if(auth)b.header("Authorization","Bearer "+access);
         if(method.equals("POST")) b.header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofString(body==null?"{}":body.toString())); else b.GET();
         HttpResponse<String> response=http.send(b.build(),HttpResponse.BodyHandlers.ofString());
+        if(response.statusCode()/100!=2) {
+            String reason=""; try {reason=str(JsonParser.parseString(response.body()).getAsJsonObject(),"code","");} catch(Exception ignored) {}
+            if(reason.equals("NO_ACTIVE_RUN")) throw new NoActiveRunException();
+            if(reason.equals("ALREADY_STARTED")) throw new IllegalStateException("Забег уже начат. Проверьте его на сайте.");
+            throw new RemoteApiException(reason,response.statusCode());
+        }
         JsonObject envelope=JsonParser.parseString(response.body()).getAsJsonObject();
-        if(response.statusCode()/100!=2 || !envelope.has("data")) throw new IllegalStateException("HTTP "+response.statusCode()+" "+response.body());
+        if(!envelope.has("data")) throw new IllegalStateException("Некорректный ответ сервера");
         JsonElement data=envelope.get("data");return data.isJsonObject()?data.getAsJsonObject():new JsonObject();
     }
     private void tokens(JsonObject o) throws Exception { access=str(o,"accessToken","");refresh=str(o,"refreshToken","");accessUntil=System.currentTimeMillis()+800_000;save(); }
     private void refresh() throws Exception { if(refresh.isEmpty())throw new IllegalStateException("Требуется вход");JsonObject b=new JsonObject();b.addProperty("refreshToken",refresh);tokens(post("/mod/auth/refresh",b,false)); }
     private void restore() throws Exception { refresh();nickname=str(request("GET","/mod/auth/me",null,true),"nickname",""); }
-    private void submit(Checked task) { if(busy)return;busy=true;worker.submit(()->{try {task.run();} catch(Exception e){if(running)stoppedNanos=0;message="Ошибка: "+e.getMessage();} finally {busy=false;}}); }
+    private static final class RemoteApiException extends Exception {
+        final String code;
+        RemoteApiException(String code,int status){super("Сервер ответил: HTTP "+status);this.code=code;}
+    }
+    private static final class NoActiveRunException extends Exception {
+        NoActiveRunException(){super("Нет задания. Зайдите на сайт и получите его.");}
+    }
+    private void submit(Checked task) { if(busy)return;busy=true;worker.submit(()->{try {task.run();} catch(Exception e){if(running)stoppedNanos=0;message=e instanceof NoActiveRunException ? e.getMessage() : e instanceof java.net.ConnectException ? "Нет связи с локальным сервером Librium" : "Ошибка: "+e.getMessage();} finally {busy=false;}}); }
     @FunctionalInterface private interface Checked { void run() throws Exception; }
-    public void login() { submit(()->{JsonObject o=post("/mod/auth/device",null,false);device=str(o,"deviceCode","");code=str(o,"userCode","");pollEnd=System.currentTimeMillis()+600_000;nextPoll=0;message="Подтвердите код на сайте";java.awt.Desktop.getDesktop().browse(URI.create(site+"/speedruns/connect"));}); }
-    public void poll() { if(device.isEmpty()||busy||System.currentTimeMillis()<nextPoll)return;nextPoll=System.currentTimeMillis()+6000; if(System.currentTimeMillis()>pollEnd){device="";code="";message="Код истёк";return;}submit(()->{JsonObject b=new JsonObject();b.addProperty("deviceCode",device);JsonObject o=post("/mod/auth/token",b,false);String status=str(o,"status","");if(status.equals("approved")){tokens(o);device="";code="";nickname=str(request("GET","/mod/auth/me",null,true),"nickname","");message="Устройство подключено";} else if(status.equals("denied")){device="";code="";message="Вход отклонён";}}); }
+    public void login() {
+        final int generation=++loginGeneration;
+        code=""; device=""; message="Получаем код привязки...";
+        submit(()->{
+            JsonObject o=post("/mod/auth/device",null,false);
+            if(generation!=loginGeneration)return;
+            device=str(o,"deviceCode",""); code=str(o,"userCode","");
+            if(device.isEmpty()||code.isEmpty())throw new IllegalStateException("Сервер не вернул код привязки");
+            pollEnd=System.currentTimeMillis()+o.get("expiresIn").getAsLong()*1000;
+            nextPoll=System.currentTimeMillis()+Math.max(8,o.get("interval").getAsLong())*1000;
+            message="Введите код на сайте и подтвердите привязку";
+            openVerificationPage();
+        });
+    }
+    public void openVerificationPage() {
+        try { net.minecraft.util.Util.getPlatform().openUri(URI.create(site+"/speedruns/connect")); }
+        catch(Exception e) { message="Откройте "+site+"/speedruns/connect вручную"; }
+    }
+    public void pollNow() { nextPoll=0; }
+    public void cancelLogin() { ++loginGeneration; device=""; code=""; message="Привязка отменена"; }
+    public void poll() {
+        if(device.isEmpty()||busy||System.currentTimeMillis()<nextPoll)return;
+        nextPoll=System.currentTimeMillis()+8000;
+        if(System.currentTimeMillis()>pollEnd){device="";code="";message="Код истёк. Запросите новый.";return;}
+        final int generation=loginGeneration;
+        final String currentDevice=device;
+        submit(()->{
+            JsonObject b=new JsonObject();b.addProperty("deviceCode",currentDevice);
+            JsonObject o=post("/mod/auth/token",b,false);
+            if(generation!=loginGeneration)return;
+            String status=str(o,"status","");
+            if(status.equals("approved")){tokens(o);device="";code="";nickname=str(request("GET","/mod/auth/me",null,true),"nickname","");message="Аккаунт привязан";}
+            else if(status.equals("denied")){device="";code="";message="Привязка отклонена на сайте";}
+            else if(status.equals("pending")){message="Ожидаем подтверждения на сайте";}
+        });
+    }
     public void logout(){submit(()->{post("/mod/auth/logout",null,true);refresh="";access="";nickname="";runId="";save();message="Вы вышли";});}
-    public void fetch(){submit(()->{JsonObject o=request("GET","/mod/runs/current",null,true);runId=str(o,"runId","");address=str(o,"address","");targetId=str(o,"targetId","");targetName=str(o,"targetName",targetId);version=str(o,"minecraftVersion","");message="Задание загружено";});}
-    public void event(String type){String id=runId, target=targetId; long sentAt=System.nanoTime(); if(type.equals("finish")) stoppedNanos=sentAt; submit(()->{JsonObject b=new JsonObject();b.addProperty("eventId",UUID.randomUUID().toString());b.addProperty("type",type);if(type.equals("finish"))b.addProperty("targetId",target);JsonObject result=post("/mod/runs/"+id+"/events",b,true);String status=str(result,"status","");if(type.equals("start")&&status.equals("running")){running=true;startNanos=sentAt;stoppedNanos=0;}if(!status.equals("running")){running=false;connecting=false;if(!type.equals("start"))runId="";}message="Статус: "+status;});}
+    private void readRun(JsonObject o){
+        String id=str(o,"runId","");String server=str(o,"address","");String target=str(o,"targetId","");
+        if(id.isEmpty()||server.isEmpty()||target.isEmpty())throw new IllegalStateException("Сервер вернул неполное задание");
+        address=server;targetId=target;targetName=str(o,"targetName",target);projectName=str(o,"projectName","Сервер Minecraft");version=str(o,"minecraftVersion","");runStatus=str(o,"status","");
+        elapsedMilliseconds=o.has("elapsedMilliseconds")&&!o.get("elapsedMilliseconds").isJsonNull()?o.get("elapsedMilliseconds").getAsLong():0;runId=id;
+    }
+    public void fetch(){
+        if(busy){message="Дождитесь завершения запроса";return;}
+        runId=""; address=""; targetId=""; targetName=""; projectName=""; version="";
+        if(nickname.isEmpty()){message="Сначала привяжите аккаунт";return;}
+        message="Проверяем задание...";
+        submit(()->{readRun(request("GET","/mod/runs/current",null,true));message=runStatus.equals("interrupted")?"Предыдущая попытка прервана. Начните её заново.":runStatus.equals("running")?"Забег можно продолжить": "Задание загружено";});
+    }
+    public void event(String type){
+        if(busy)return;
+        String id=runId,target=targetId;long sentAt=System.nanoTime();
+        if(type.equals("start")){startNanos=sentAt;stoppedNanos=0;startPending=true;startFailed=false;resetNotice="";message="Подтверждаем запуск забега...";}
+        if(type.equals("finish"))stoppedNanos=sentAt;
+        submit(()->{
+            try {
+                JsonObject b=new JsonObject();b.addProperty("eventId",UUID.randomUUID().toString());b.addProperty("type",type);if(type.equals("finish"))b.addProperty("targetId",target);
+                JsonObject result;
+                try {result=post("/mod/runs/"+id+"/events",b,true);}
+                catch(java.io.IOException first){
+                    if(!type.equals("start"))throw first;
+                    Thread.sleep(500);
+                    result=post("/mod/runs/"+id+"/events",b,true);
+                }
+                String status=str(result,"status","");
+                if(type.equals("start")){startPending=false;if(status.equals("running")){running=true;runStatus="running";long elapsed=result.has("elapsedMilliseconds")?result.get("elapsedMilliseconds").getAsLong():0;startNanos=System.nanoTime()-elapsed*1_000_000L;message="Забег начался";}else{startFailed=true;message="Забег не запущен: "+status;}}
+                if(type.equals("disconnect")&&status.equals("running")){running=false;runStatus="running";message="Забег на паузе. Вернитесь на сервер, чтобы продолжить.";}
+                else if(!status.equals("running")){running=false;connecting=false;if(!type.equals("start"))runId="";}
+                if(!type.equals("start")&&!type.equals("disconnect"))message="Статус: "+status;
+            }catch(Exception e){if(type.equals("start")){startPending=false;startFailed=true;}else if(e instanceof RemoteApiException remote && (remote.code.equals("INVALID_RUN_TRANSITION")||remote.code.equals("RUN_NOT_FOUND")||remote.code.equals("RUN_PAUSED"))){running=false;resetNotice="Забег изменён или на паузе. Проверьте задание в меню.";}throw e;}
+        });
+    }
+    public void reset(String reason){
+        if(busy||runId.isEmpty())return;
+        String previous=runId;
+        if(!previous.equals(resetRunId)||!reason.equals(resetReason)){
+            resetRunId=previous;resetReason=reason;resetRequestId=UUID.randomUUID().toString();
+        }
+        String requestId=resetRequestId;
+        resetPending=true;resetNotice=reason.equals("death")?"Вы погибли. Сбрасываем попытку...":"Сбрасываем попытку...";
+        submit(()->{try{
+            JsonObject b=new JsonObject();b.addProperty("requestId",requestId);b.addProperty("reason",reason);
+            JsonObject result;
+            try{result=post("/mod/runs/"+previous+"/reset",b,true);}catch(java.io.IOException first){Thread.sleep(500);result=post("/mod/runs/"+previous+"/reset",b,true);}
+            readRun(result);resetRunId="";resetRequestId="";resetReason="";running=false;connecting=false;startPending=false;startFailed=false;stoppedNanos=0;
+            resetNotice=reason.equals("death")?"Вы погибли: попытка сброшена. Начните задание заново.":"Попытка отменена. Задание можно начать заново.";
+            message=resetNotice;
+        }catch(Exception e){resetNotice="Не удалось сбросить попытку. Откройте меню задания.";throw e;}finally{resetPending=false;}});
+    }
+
 }
 

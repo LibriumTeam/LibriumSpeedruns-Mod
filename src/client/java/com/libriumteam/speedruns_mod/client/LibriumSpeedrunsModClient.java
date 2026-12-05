@@ -1,28 +1,91 @@
 package com.libriumteam.speedruns_mod.client;
 
 import net.fabricmc.api.ClientModInitializer;
+import com.libriumteam.speedruns_mod.ConnectionTransitionPolicy;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.DeathScreen;
+import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.core.registries.BuiltInRegistries;
 
 public class LibriumSpeedrunsModClient implements ClientModInitializer {
     private long heartbeat;
+    private boolean deathObserved;
+    private boolean restartAfterRespawn;
+    private final ConnectionTransitionPolicy connectionPolicy=new ConnectionTransitionPolicy();
     @Override public void onInitializeClient() {
         LibriumService s=LibriumService.INSTANCE;
-        ScreenEvents.AFTER_INIT.register((client,screen,w,h)->{if(screen instanceof TitleScreen)Screens.getButtons(screen).add(Button.builder(Component.literal("Librium Speedruns"),b->client.setScreen(new LibriumScreen(screen))).bounds(w/2+104,h/4+48,145,20).build());else if(screen instanceof JoinMultiplayerScreen)Screens.getButtons(screen).add(Button.builder(Component.literal("Librium: подключиться"),b->LibriumScreen.connect(screen)).bounds(w/2-100,8,200,20).build());});
+        ScreenEvents.AFTER_INIT.register((client,screen,w,h)->{
+            if(screen instanceof TitleScreen){
+                var buttons=Screens.getButtons(screen);
+                var multiplayer=buttons.stream().filter(button->button.getMessage().getString().equals(Component.translatable("menu.multiplayer").getString())).findFirst().orElse(null);
+                if(multiplayer!=null){
+                    int after=multiplayer.getY();
+                    for(var button:buttons)if(button.getY()>after)button.setY(button.getY()+24);
+                    int bottom=buttons.stream().mapToInt(button->button.getY()+button.getHeight()).max().orElse(0);
+                    int offset=Math.max(0,bottom-(h-4));
+                    if(offset>0)for(var button:buttons)button.setY(button.getY()-offset);
+                    buttons.add(Button.builder(Component.literal("Librium Speedruns"),b->client.setScreen(new LibriumScreen(screen))).bounds(multiplayer.getX(),multiplayer.getY()+24,multiplayer.getWidth(),20).build());
+                }
+            }else if(screen instanceof JoinMultiplayerScreen)Screens.getButtons(screen).add(Button.builder(Component.literal("Librium Speedruns"),b->LibriumScreen.openRun(screen)).bounds(w/2-100,8,200,20).build());
+            if(screen instanceof DeathScreen && client.level!=null&&!client.level.getLevelData().isHardcore() && (s.running||s.resetPending||!s.resetNotice.isEmpty())){
+                int firstY=Screens.getButtons(screen).stream().mapToInt(button->button.getY()).min().orElse(h/4+72);
+                int nextY=Screens.getButtons(screen).stream().mapToInt(button->button.getY()+button.getHeight()).max().orElse(h/4+120)+4;
+                Button restart=Button.builder(Component.literal("Возродиться и начать заново"),b->{
+                    if(s.running){s.reset("death");}
+                    else if(client.player!=null){restartAfterRespawn=true;client.player.respawn();client.setScreen(null);}
+                }).bounds(w/2-100,Math.min(h-24,nextY),200,20).build();
+                restart.active=false;
+                Screens.getButtons(screen).add(restart);
+                int[] deathScreenTicks={0};
+                ScreenEvents.afterTick(screen).register(ignored->{
+                    restart.setMessage(Component.literal(s.resetPending?"Сбрасываем попытку...":s.running?"Повторить сброс попытки":"Возродиться и начать заново"));
+                    restart.active=++deathScreenTicks[0]>=20&&!s.busy&&!s.resetPending&&!s.runId.isEmpty()&&(s.running||s.runStatus.equals("issued"));
+                });
+                ScreenEvents.afterRender(screen).register((ignored,graphics,mouseX,mouseY,delta)->{
+                    String notice=s.resetPending?"Сбрасываем попытку...":s.running?(s.resetNotice.isEmpty()?"Попытка будет сброшена":"Не удалось сбросить попытку"):s.runStatus.equals("issued")?"Попытка сброшена. Время обнулено.":s.resetNotice;
+                    graphics.drawCenteredString(client.font,notice,w/2,Math.max(4,firstY-14),0xffffffff);
+                });
+            }
+        });
         ClientTickEvents.END_CLIENT_TICK.register(client->{
             s.poll();
-            if(s.connecting&&!s.running&&!s.busy&&client.player!=null&&client.level!=null&&client.getCurrentServer()!=null&&client.getCurrentServer().ip.equalsIgnoreCase(s.address)){
-                s.initialTargetCount=countTarget(client,s.targetId); s.connecting=false; s.event("start");
+            if(s.connecting&&!s.running&&!s.busy&&client.player!=null&&client.level!=null){
+                var actual=client.getCurrentServer();
+                var expected=net.minecraft.client.multiplayer.resolver.ServerAddress.parseString(s.address);
+                var joined=actual==null?null:net.minecraft.client.multiplayer.resolver.ServerAddress.parseString(actual.ip);
+                s.connecting=false;
+                if(joined!=null&&expected.getHost().equalsIgnoreCase(joined.getHost())&&expected.getPort()==joined.getPort()){
+                    s.initialTargetCount=countTarget(client,s.targetId);s.event("start");
+                }else{s.startFailed=true;s.message="Не удалось проверить адрес сервера";}
             }
+            if(restartAfterRespawn&&client.player!=null&&client.level!=null&&client.player.isAlive()&&!(client.screen instanceof DeathScreen)&&!s.busy&&!s.resetPending){
+                restartAfterRespawn=false;
+                if(s.runStatus.equals("issued")&&!s.runId.isEmpty()){s.initialTargetCount=countTarget(client,s.targetId);s.event("start");}
+            }
+            if(s.startFailed&&client.player==null&&!s.connecting)s.startFailed=false;
+            if(client.player==null&&!s.running&&!s.resetPending&&!s.connecting)s.resetNotice="";
             if(s.running){
-                if(client.player==null||client.level==null){s.event("disconnect");return;}
+                if(client.player!=null&&client.player.isDeadOrDying()){if(!deathObserved&&!s.busy){deathObserved=true;s.reset("death");}return;}
+                if(client.player!=null&&!client.player.isDeadOrDying())deathObserved=false;
+                if(client.player==null||client.level==null){
+                    boolean menu=client.screen instanceof TitleScreen||client.screen instanceof JoinMultiplayerScreen;
+                    if(connectionPolicy.shouldPause(false,menu,client.screen instanceof DisconnectedScreen,System.currentTimeMillis())){restartAfterRespawn=false;s.event("disconnect");return;}
+                    // A proxy or dimension transfer can temporarily clear the world.
+                    if(!s.busy&&System.currentTimeMillis()-heartbeat>30000){heartbeat=System.currentTimeMillis();s.event("heartbeat");}
+                    return;
+                }
+                connectionPolicy.shouldPause(true,false,false,System.currentTimeMillis());
                 if(!s.busy){
                     int count=countTarget(client,s.targetId);
                     if(count>s.initialTargetCount){s.event("finish");return;}
@@ -31,7 +94,27 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
                 }
             }
         });
-        HudRenderCallback.EVENT.register((graphics,tickCounter)->{if(s.running){long seconds=((s.stoppedNanos==0?System.nanoTime():s.stoppedNanos)-s.startNanos)/1_000_000_000L;graphics.drawString(net.minecraft.client.Minecraft.getInstance().font,String.format("Librium  %02d:%02d:%02d",seconds/3600,seconds/60%60,seconds%60),8,8,0xffffff,true);graphics.drawString(net.minecraft.client.Minecraft.getInstance().font,s.targetName,8,20,0xffdd66,true);}});
+        HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT,Identifier.fromNamespaceAndPath("speedruns-mod","run"),(graphics,tickCounter)->{
+            if(!(s.running||s.startPending||s.startFailed||!s.resetNotice.isEmpty()))return;
+            var client=net.minecraft.client.Minecraft.getInstance();if(client.player==null||client.level==null)return;
+            if(!s.resetNotice.isEmpty()){
+                int textWidth=Math.max(80,Math.min(260,graphics.guiWidth()-24));
+                var lines=client.font.split(Component.literal(s.resetNotice),textWidth);
+                graphics.fill(6,6,textWidth+18,24+Math.min(lines.size(),3)*10,0xb0000000);
+                graphics.drawString(client.font,"Librium Speedruns",10,9,0xffffffff,true);
+                for(int i=0;i<Math.min(lines.size(),3);i++)graphics.drawString(client.font,lines.get(i),10,22+i*10,0xffffdd66,true);
+                return;
+            }
+            graphics.fill(6,6,Math.max(190,client.font.width("Librium Speedruns  00:00:00")+20),43,0xb0000000);
+            String line;
+            if(s.startFailed)line="Не удалось начать забег";
+            else if(s.startPending)line="Подтверждаем запуск...";
+            else {long seconds=((s.stoppedNanos==0?System.nanoTime():s.stoppedNanos)-s.startNanos)/1_000_000_000L;line=String.format("Librium Speedruns  %02d:%02d:%02d",seconds/3600,seconds/60%60,seconds%60);}
+            graphics.drawString(client.font,line,10,9,s.startFailed?0xffff7777:0xffffffff,true);
+            var item=TargetItem.resolve(s.targetId);
+            graphics.renderItem(new ItemStack(item==Items.AIR?Items.BARRIER:item),10,23);
+            graphics.drawString(client.font,client.font.plainSubstrByWidth(s.startFailed?s.message:TargetItem.name(s.targetId,s.targetName).getString(),155),30,27,s.startFailed?0xffffaaaa:0xffffdd66,true);
+        });
     }
     private static int countTarget(net.minecraft.client.Minecraft client,String target){int count=0;for(var stack:client.player.getInventory().getNonEquipmentItems())if(!stack.isEmpty()&&BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals(target))count+=stack.getCount();return count;}
 }

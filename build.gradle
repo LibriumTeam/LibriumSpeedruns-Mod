@@ -32,6 +32,24 @@ dependencies {
 	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 }
 
+// Small, dependency-free regression checks for multiplayer transitions.
+sourceSets {
+	transitionTest {
+		compileClasspath += sourceSets.main.output
+		runtimeClasspath += sourceSets.main.output
+	}
+}
+
+tasks.register('verifyConnectionTransitions', JavaExec) {
+	dependsOn tasks.named('compileTransitionTestJava')
+	classpath = sourceSets.transitionTest.runtimeClasspath
+	mainClass = 'com.libriumteam.speedruns_mod.ConnectionTransitionPolicyTest'
+}
+
+tasks.named('check') {
+	dependsOn tasks.named('verifyConnectionTransitions')
+}
+
 processResources {
 	def version = project.version
 	inputs.property "version", version
