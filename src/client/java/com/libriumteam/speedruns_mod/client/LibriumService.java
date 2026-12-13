@@ -109,7 +109,13 @@ public final class LibriumService {
         message="Проверяем задание...";
         submit(()->{readRun(request("GET","/mod/runs/current",null,true));message=runStatus.equals("interrupted")?"Предыдущая попытка прервана. Начните её заново.":runStatus.equals("running")?"Забег можно продолжить": "Задание загружено";});
     }
-    public void event(String type){
+    public void event(String type){ event(type, null); }
+
+    public void finish(java.util.function.LongConsumer onFinished){
+        event("finish", onFinished);
+    }
+
+    private void event(String type, java.util.function.LongConsumer onFinished){
         if(busy)return;
         String id=runId,target=targetId;long sentAt=System.nanoTime();
         if(type.equals("start")){startNanos=sentAt;stoppedNanos=0;startPending=true;startFailed=false;resetNotice="";message="Подтверждаем запуск забега...";}
@@ -129,6 +135,11 @@ public final class LibriumService {
                 if(type.equals("disconnect")&&status.equals("running")){running=false;runStatus="running";message="Забег на паузе. Вернитесь на сервер, чтобы продолжить.";}
                 else if(!status.equals("running")){running=false;connecting=false;if(!type.equals("start"))runId="";}
                 if(!type.equals("start")&&!type.equals("disconnect"))message="Статус: "+status;
+                if(onFinished != null && status.equals("finished")){
+                    long seconds = result.has("seconds") && !result.get("seconds").isJsonNull()
+                            ? result.get("seconds").getAsLong() : (sentAt-startNanos)/1_000_000_000L;
+                    onFinished.accept(seconds);
+                }
             }catch(Exception e){if(type.equals("start")){startPending=false;startFailed=true;}else if(e instanceof RemoteApiException remote && (remote.code.equals("INVALID_RUN_TRANSITION")||remote.code.equals("RUN_NOT_FOUND")||remote.code.equals("RUN_PAUSED"))){running=false;resetNotice="Забег изменён или на паузе. Проверьте задание в меню.";}throw e;}
         });
     }

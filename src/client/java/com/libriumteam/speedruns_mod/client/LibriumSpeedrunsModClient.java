@@ -7,6 +7,10 @@ import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -88,7 +92,15 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
                 connectionPolicy.shouldPause(true,false,false,System.currentTimeMillis());
                 if(!s.busy){
                     int count=countTarget(client,s.targetId);
-                    if(count>s.initialTargetCount){s.event("finish");return;}
+                    if(count>s.initialTargetCount){
+                        var connection = client.getConnection();
+                        Component item = TargetItem.name(s.targetId, s.targetName);
+                        s.finish(seconds -> client.execute(() -> {
+                            if(client.player != null && client.getConnection() == connection)
+                                showFinish(client, item, seconds);
+                        }));
+                        return;
+                    }
                     s.initialTargetCount=count;
                     if(System.currentTimeMillis()-heartbeat>30000){heartbeat=System.currentTimeMillis();s.event("heartbeat");}
                 }
@@ -116,5 +128,19 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
             graphics.drawString(client.font,client.font.plainSubstrByWidth(s.startFailed?s.message:TargetItem.name(s.targetId,s.targetName).getString(),155),30,27,s.startFailed?0xffffaaaa:0xffffdd66,true);
         });
     }
+
+    private static void showFinish(Minecraft client, Component item, long seconds) {
+        String time = String.format("%02d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60);
+        client.gui.resetTitleTimes();
+        client.gui.setSubtitle(Component.literal(client.font.plainSubstrByWidth(
+                item.getString(), (client.getWindow().getGuiScaledWidth()-16)/2)));
+        String title = client.font.width("Предмет получен!") * 4 <= client.getWindow().getGuiScaledWidth()-16
+                ? "Предмет получен!" : "Получено!";
+        client.gui.setTitle(Component.literal(title).withStyle(ChatFormatting.GOLD));
+        client.player.displayClientMessage(Component.literal("Забег завершён за " + time + " — ")
+                .withStyle(ChatFormatting.GREEN).append(item.copy().withStyle(ChatFormatting.GOLD)), false);
+        client.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.PLAYER_LEVELUP, 1.0F));
+    }
+
     private static int countTarget(net.minecraft.client.Minecraft client,String target){int count=0;for(var stack:client.player.getInventory().getNonEquipmentItems())if(!stack.isEmpty()&&BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals(target))count+=stack.getCount();return count;}
 }
