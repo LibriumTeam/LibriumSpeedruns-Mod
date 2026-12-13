@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "id": "speedruns-mod",
   "version": "${version}",
-  "name": "Librium Speedruns",
-  "description": "Клиент для прохождения испытаний Librium Speedruns.",
+  "name": "Librium Speedruns — Забеги за предметами",
+  "description": "Привяжите аккаунт Librium, выберите задание на сайте и начните забег в игре. Мод покажет цель и таймер, а когда вы добудете нужный предмет, отправит результат на сервер.",
   "authors": [
     "Librium Team"
   ],
@@ -16,6 +16,9 @@
   "entrypoints": {
     "main": [
       "com.libriumteam.speedruns_mod.LibriumSpeedrunsMod"
+    ],
+    "modmenu": [
+      "com.libriumteam.speedruns_mod.client.LibriumModMenu"
     ],
     "client": [
       "com.libriumteam.speedruns_mod.client.LibriumSpeedrunsModClient"
