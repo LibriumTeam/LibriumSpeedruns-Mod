@@ -39,7 +39,15 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
                     int bottom=buttons.stream().mapToInt(button->button.getY()+button.getHeight()).max().orElse(0);
                     int offset=Math.max(0,bottom-(h-4));
                     if(offset>0)for(var button:buttons)button.setY(button.getY()-offset);
-                    buttons.add(Button.builder(Component.literal("Librium Speedruns"),b->client.setScreen(new LibriumScreen(screen))).bounds(multiplayer.getX(),multiplayer.getY()+24,multiplayer.getWidth(),20).build());
+                    Button speedruns = Button.builder(Component.literal("Librium Speedruns"),
+                            b -> client.setScreen(new LibriumScreen(screen)))
+                            .bounds(multiplayer.getX(), multiplayer.getY()+24, multiplayer.getWidth(), 20).build();
+                    buttons.add(speedruns);
+                    ItemStack powder = new ItemStack(Items.BLAZE_POWDER);
+                    ScreenEvents.afterRender(screen).register((ignored, graphics, mouseX, mouseY, delta) -> {
+                        if (speedruns.visible && speedruns.getWidth() >= client.font.width(speedruns.getMessage()) + 44)
+                            graphics.renderItem(powder, speedruns.getX()+5, speedruns.getY()+2);
+                    });
                 }
             }else if(screen instanceof JoinMultiplayerScreen)Screens.getButtons(screen).add(Button.builder(Component.literal("Librium Speedruns"),b->LibriumScreen.openRun(screen)).bounds(w/2-100,8,200,20).build());
             if(screen instanceof DeathScreen && client.level!=null&&!client.level.getLevelData().isHardcore() && (s.running||s.resetPending||!s.resetNotice.isEmpty())){
