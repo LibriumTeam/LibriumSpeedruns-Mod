@@ -43,10 +43,10 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
                             b -> client.gui.setScreen(new LibriumScreen(screen)))
                             .bounds(multiplayer.getX(), multiplayer.getY()+24, multiplayer.getWidth(), 20).build();
                     buttons.add(speedruns);
-                    ItemStack powder = new ItemStack(Items.BLAZE_POWDER);
+
                     ScreenEvents.afterExtract(screen).register((ignored, graphics, mouseX, mouseY, delta) -> {
                         if (speedruns.visible && speedruns.getWidth() >= client.font.width(speedruns.getMessage()) + 44)
-                            graphics.item(powder, speedruns.getX()+5, speedruns.getY()+2);
+                            MenuIcons.draw(graphics, MenuIcons.BLAZE_POWDER, speedruns.getX()+5, speedruns.getY()+2);
                     });
                 }
             }else if(screen instanceof JoinMultiplayerScreen)Screens.getWidgets(screen).add(Button.builder(Component.literal("Librium Speedruns"),b->LibriumScreen.openRun(screen)).bounds(w/2-100,8,200,20).build());

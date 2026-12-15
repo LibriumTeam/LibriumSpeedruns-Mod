@@ -105,11 +105,29 @@ public class RunScreen extends Screen {
         }
         g.centeredText(font,"Цель: получить предмет",width/2,top+78,0xffdddddd);
         var item=TargetItem.resolve(s.targetId);
-        g.item(new ItemStack(item==Items.AIR?Items.BARRIER:item),width/2-8,top+92);
+        drawTarget(g, item, width/2-8, top+92);
         g.centeredText(font,TargetItem.name(s.targetId,s.targetName),width/2,top+111,0xffffdd66);
         long seconds=s.elapsedMilliseconds/1000;
         String version=item==Items.AIR?"Предмет отсутствует в этой версии Minecraft":s.runStatus.equals("running")?String.format("Пауза %02d:%02d:%02d • смерть/отмена — сброс",seconds/3600,seconds/60%60,seconds%60):"Смерть или отмена сбрасывают попытку";
         g.centeredText(font,version,width/2,top+124,0xffaaaaaa);
     }
+    private void drawTarget(GuiGraphicsExtractor graphics, net.minecraft.world.item.Item item, int x, int y) {
+        if (item != Items.AIR && item.builtInRegistryHolder().areComponentsBound()) {
+            graphics.item(new ItemStack(item), x, y);
+            return;
+        }
+
+        Identifier texture = MenuIcons.BARRIER;
+        if (item != Items.AIR) {
+            Identifier id = BuiltInRegistries.ITEM.getKey(item);
+            var resources = minecraft.getResourceManager();
+            Identifier itemTexture = id.withPath(path -> "textures/item/" + path + ".png");
+            Identifier blockTexture = id.withPath(path -> "textures/block/" + path + ".png");
+            if (resources.getResource(itemTexture).isPresent()) texture = itemTexture;
+            else if (resources.getResource(blockTexture).isPresent()) texture = blockTexture;
+        }
+        MenuIcons.draw(graphics, texture, x, y);
+    }
+
     @Override public void onClose(){minecraft.gui.setScreen(parent);}
 }

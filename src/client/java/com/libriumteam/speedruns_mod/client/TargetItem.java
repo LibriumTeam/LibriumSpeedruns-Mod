@@ -16,6 +16,8 @@ public final class TargetItem {
     }
     public static Component name(String id,String fallback) {
         Item item=resolve(id);
-        return item==Items.AIR?Component.literal(fallback.isBlank()?id:fallback):new ItemStack(item).getHoverName();
+        if (item == Items.AIR) return Component.literal(fallback.isBlank() ? id : fallback);
+        if (!item.builtInRegistryHolder().areComponentsBound()) return Component.translatable(item.getDescriptionId());
+        return new ItemStack(item).getHoverName();
     }
 }

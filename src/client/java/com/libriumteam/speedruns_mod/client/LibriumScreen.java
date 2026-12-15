@@ -11,8 +11,7 @@ import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.network.chat.Component;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
+import net.minecraft.resources.Identifier;
 import java.net.URI;
 
 public class LibriumScreen extends Screen {
@@ -41,14 +40,14 @@ public class LibriumScreen extends Screen {
         super.extractRenderState(g,mx,my,delta);
         g.centeredText(font,title,width/2,Math.max(8,buttonY-42),0xffffffff);
         g.centeredText(font,s.nickname.isEmpty()?"Аккаунт не привязан":"Подключённый аккаунт",width/2,Math.max(20,buttonY-27),0xffdddddd);
-        if(s.nickname.isEmpty())drawIcon(g,account,Items.TRIPWIRE_HOOK);
+        if(s.nickname.isEmpty())drawIcon(g,account,MenuIcons.TRIPWIRE_HOOK);
         else PlayerFaceExtractor.extractRenderState(g,playerSkin.get(),iconX(account),account.getY()+2,16);
-        drawIcon(g,taskButton,Items.BLAZE_POWDER);
+        drawIcon(g,taskButton,MenuIcons.BLAZE_POWDER);
         if(!s.runId.isEmpty())g.centeredText(font,s.address+" • "+s.targetName,width/2,buttonY+122,0xffffdd66);
         g.centeredText(font,Component.literal(s.message),width/2,height-16,0xffdddddd);
     }
     private int iconX(Button button){return Math.max(button.getX()+3,button.getX()+button.getWidth()/2-font.width(button.getMessage())/2-20);}
-    private void drawIcon(GuiGraphicsExtractor g,Button button,net.minecraft.world.item.Item item){g.item(new ItemStack(item),iconX(button),button.getY()+2);}
+    private void drawIcon(GuiGraphicsExtractor g,Button button,Identifier texture){MenuIcons.draw(g,texture,iconX(button),button.getY()+2);}
     static void openSite(String url){try {com.mojang.blaze3d.Blaze3D.openUri(URI.create(url));} catch(Exception e){LibriumService.INSTANCE.message="Не удалось открыть браузер";}}
     @Override public void onClose(){minecraft.gui.setScreen(parent);}
 }

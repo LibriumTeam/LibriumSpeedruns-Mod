@@ -4,8 +4,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
+import net.minecraft.resources.Identifier;
 
 /** The one-time user code is displayed locally and must be confirmed on the website. */
 public class LinkAccountScreen extends Screen {
@@ -37,12 +36,12 @@ public class LinkAccountScreen extends Screen {
             g.centeredText(font,"Аккаунт привязан: "+s.nickname,width/2,y-45,0xff88ff88);
             g.centeredText(font,"Вернитесь в меню Librium",width/2,y-27,0xffeeeeee);
         }
-        drawIcon(g,open,Items.COMPASS);
-        drawIcon(g,copy,Items.PAPER);
-        drawIcon(g,retry,Items.TRIPWIRE_HOOK);
-        drawIcon(g,confirmed,Items.DYE.lime());
+        drawIcon(g,open,MenuIcons.COMPASS);
+        drawIcon(g,copy,MenuIcons.PAPER);
+        drawIcon(g,retry,MenuIcons.TRIPWIRE_HOOK);
+        drawIcon(g,confirmed,MenuIcons.LIME_DYE);
         g.centeredText(font,Component.literal(s.message),width/2,height-15,0xffdddddd);
     }
-    private void drawIcon(GuiGraphicsExtractor g,Button button,net.minecraft.world.item.Item item){int left=Math.max(button.getX()+3,button.getX()+button.getWidth()/2-font.width(button.getMessage())/2-20);g.item(new ItemStack(item),left,button.getY()+2);}
+    private void drawIcon(GuiGraphicsExtractor g,Button button,Identifier texture){int left=Math.max(button.getX()+3,button.getX()+button.getWidth()/2-font.width(button.getMessage())/2-20);MenuIcons.draw(g,texture,left,button.getY()+2);}
     @Override public void onClose(){if(s.nickname.isEmpty())s.cancelLogin();minecraft.gui.setScreen(parent);}
 }
