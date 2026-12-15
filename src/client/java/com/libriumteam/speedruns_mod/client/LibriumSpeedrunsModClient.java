@@ -31,7 +31,7 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
         LibriumService s=LibriumService.INSTANCE;
         ScreenEvents.AFTER_INIT.register((client,screen,w,h)->{
             if(screen instanceof TitleScreen){
-                var buttons=Screens.getButtons(screen);
+                var buttons=Screens.getWidgets(screen);
                 var multiplayer=buttons.stream().filter(button->button.getMessage().getString().equals(Component.translatable("menu.multiplayer").getString())).findFirst().orElse(null);
                 if(multiplayer!=null){
                     int after=multiplayer.getY();
@@ -40,33 +40,33 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
                     int offset=Math.max(0,bottom-(h-4));
                     if(offset>0)for(var button:buttons)button.setY(button.getY()-offset);
                     Button speedruns = Button.builder(Component.literal("Librium Speedruns"),
-                            b -> client.setScreen(new LibriumScreen(screen)))
+                            b -> client.gui.setScreen(new LibriumScreen(screen)))
                             .bounds(multiplayer.getX(), multiplayer.getY()+24, multiplayer.getWidth(), 20).build();
                     buttons.add(speedruns);
                     ItemStack powder = new ItemStack(Items.BLAZE_POWDER);
-                    ScreenEvents.afterRender(screen).register((ignored, graphics, mouseX, mouseY, delta) -> {
+                    ScreenEvents.afterExtract(screen).register((ignored, graphics, mouseX, mouseY, delta) -> {
                         if (speedruns.visible && speedruns.getWidth() >= client.font.width(speedruns.getMessage()) + 44)
-                            graphics.renderItem(powder, speedruns.getX()+5, speedruns.getY()+2);
+                            graphics.item(powder, speedruns.getX()+5, speedruns.getY()+2);
                     });
                 }
-            }else if(screen instanceof JoinMultiplayerScreen)Screens.getButtons(screen).add(Button.builder(Component.literal("Librium Speedruns"),b->LibriumScreen.openRun(screen)).bounds(w/2-100,8,200,20).build());
+            }else if(screen instanceof JoinMultiplayerScreen)Screens.getWidgets(screen).add(Button.builder(Component.literal("Librium Speedruns"),b->LibriumScreen.openRun(screen)).bounds(w/2-100,8,200,20).build());
             if(screen instanceof DeathScreen && client.level!=null&&!client.level.getLevelData().isHardcore() && (s.running||s.resetPending||!s.resetNotice.isEmpty())){
-                int firstY=Screens.getButtons(screen).stream().mapToInt(button->button.getY()).min().orElse(h/4+72);
-                int nextY=Screens.getButtons(screen).stream().mapToInt(button->button.getY()+button.getHeight()).max().orElse(h/4+120)+4;
+                int firstY=Screens.getWidgets(screen).stream().mapToInt(button->button.getY()).min().orElse(h/4+72);
+                int nextY=Screens.getWidgets(screen).stream().mapToInt(button->button.getY()+button.getHeight()).max().orElse(h/4+120)+4;
                 Button restart=Button.builder(Component.literal("Возродиться и начать заново"),b->{
                     if(s.running){s.reset("death");}
-                    else if(client.player!=null){restartAfterRespawn=true;client.player.respawn();client.setScreen(null);}
+                    else if(client.player!=null){restartAfterRespawn=true;client.player.respawn();client.gui.setScreen(null);}
                 }).bounds(w/2-100,Math.min(h-24,nextY),200,20).build();
                 restart.active=false;
-                Screens.getButtons(screen).add(restart);
+                Screens.getWidgets(screen).add(restart);
                 int[] deathScreenTicks={0};
                 ScreenEvents.afterTick(screen).register(ignored->{
                     restart.setMessage(Component.literal(s.resetPending?"Сбрасываем попытку...":s.running?"Повторить сброс попытки":"Возродиться и начать заново"));
                     restart.active=++deathScreenTicks[0]>=20&&!s.busy&&!s.resetPending&&!s.runId.isEmpty()&&(s.running||s.runStatus.equals("issued"));
                 });
-                ScreenEvents.afterRender(screen).register((ignored,graphics,mouseX,mouseY,delta)->{
+                ScreenEvents.afterExtract(screen).register((ignored,graphics,mouseX,mouseY,delta)->{
                     String notice=s.resetPending?"Сбрасываем попытку...":s.running?(s.resetNotice.isEmpty()?"Попытка будет сброшена":"Не удалось сбросить попытку"):s.runStatus.equals("issued")?"Попытка сброшена. Время обнулено.":s.resetNotice;
-                    graphics.drawCenteredString(client.font,notice,w/2,Math.max(4,firstY-14),0xffffffff);
+                    graphics.centeredText(client.font,notice,w/2,Math.max(4,firstY-14),0xffffffff);
                 });
             }
         });
@@ -81,7 +81,7 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
                     s.initialTargetCount=countTarget(client,s.targetId);s.event("start");
                 }else{s.startFailed=true;s.message="Не удалось проверить адрес сервера";}
             }
-            if(restartAfterRespawn&&client.player!=null&&client.level!=null&&client.player.isAlive()&&!(client.screen instanceof DeathScreen)&&!s.busy&&!s.resetPending){
+            if(restartAfterRespawn&&client.player!=null&&client.level!=null&&client.player.isAlive()&&!(client.gui.screen() instanceof DeathScreen)&&!s.busy&&!s.resetPending){
                 restartAfterRespawn=false;
                 if(s.runStatus.equals("issued")&&!s.runId.isEmpty()){s.initialTargetCount=countTarget(client,s.targetId);s.event("start");}
             }
@@ -91,8 +91,8 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
                 if(client.player!=null&&client.player.isDeadOrDying()){if(!deathObserved&&!s.busy){deathObserved=true;s.reset("death");}return;}
                 if(client.player!=null&&!client.player.isDeadOrDying())deathObserved=false;
                 if(client.player==null||client.level==null){
-                    boolean menu=client.screen instanceof TitleScreen||client.screen instanceof JoinMultiplayerScreen;
-                    if(connectionPolicy.shouldPause(false,menu,client.screen instanceof DisconnectedScreen,System.currentTimeMillis())){restartAfterRespawn=false;s.event("disconnect");return;}
+                    boolean menu=client.gui.screen() instanceof TitleScreen||client.gui.screen() instanceof JoinMultiplayerScreen;
+                    if(connectionPolicy.shouldPause(false,menu,client.gui.screen() instanceof DisconnectedScreen,System.currentTimeMillis())){restartAfterRespawn=false;s.event("disconnect");return;}
                     // A proxy or dimension transfer can temporarily clear the world.
                     if(!s.busy&&System.currentTimeMillis()-heartbeat>30000){heartbeat=System.currentTimeMillis();s.event("heartbeat");}
                     return;
@@ -121,8 +121,8 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
                 int textWidth=Math.max(80,Math.min(260,graphics.guiWidth()-24));
                 var lines=client.font.split(Component.literal(s.resetNotice),textWidth);
                 graphics.fill(6,6,textWidth+18,24+Math.min(lines.size(),3)*10,0xb0000000);
-                graphics.drawString(client.font,"Librium Speedruns",10,9,0xffffffff,true);
-                for(int i=0;i<Math.min(lines.size(),3);i++)graphics.drawString(client.font,lines.get(i),10,22+i*10,0xffffdd66,true);
+                graphics.text(client.font,"Librium Speedruns",10,9,0xffffffff,true);
+                for(int i=0;i<Math.min(lines.size(),3);i++)graphics.text(client.font,lines.get(i),10,22+i*10,0xffffdd66,true);
                 return;
             }
             graphics.fill(6,6,Math.max(190,client.font.width("Librium Speedruns  00:00:00")+20),43,0xb0000000);
@@ -130,23 +130,23 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
             if(s.startFailed)line="Не удалось начать забег";
             else if(s.startPending)line="Подтверждаем запуск...";
             else {long seconds=((s.stoppedNanos==0?System.nanoTime():s.stoppedNanos)-s.startNanos)/1_000_000_000L;line=String.format("Librium Speedruns  %02d:%02d:%02d",seconds/3600,seconds/60%60,seconds%60);}
-            graphics.drawString(client.font,line,10,9,s.startFailed?0xffff7777:0xffffffff,true);
+            graphics.text(client.font,line,10,9,s.startFailed?0xffff7777:0xffffffff,true);
             var item=TargetItem.resolve(s.targetId);
-            graphics.renderItem(new ItemStack(item==Items.AIR?Items.BARRIER:item),10,23);
-            graphics.drawString(client.font,client.font.plainSubstrByWidth(s.startFailed?s.message:TargetItem.name(s.targetId,s.targetName).getString(),155),30,27,s.startFailed?0xffffaaaa:0xffffdd66,true);
+            graphics.item(new ItemStack(item==Items.AIR?Items.BARRIER:item),10,23);
+            graphics.text(client.font,client.font.plainSubstrByWidth(s.startFailed?s.message:TargetItem.name(s.targetId,s.targetName).getString(),155),30,27,s.startFailed?0xffffaaaa:0xffffdd66,true);
         });
     }
 
     private static void showFinish(Minecraft client, Component item, long seconds) {
         String time = String.format("%02d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60);
-        client.gui.resetTitleTimes();
-        client.gui.setSubtitle(Component.literal(client.font.plainSubstrByWidth(
+        client.gui.hud.resetTitleTimes();
+        client.gui.hud.setSubtitle(Component.literal(client.font.plainSubstrByWidth(
                 item.getString(), (client.getWindow().getGuiScaledWidth()-16)/2)));
         String title = client.font.width("Предмет получен!") * 4 <= client.getWindow().getGuiScaledWidth()-16
                 ? "Предмет получен!" : "Получено!";
-        client.gui.setTitle(Component.literal(title).withStyle(ChatFormatting.GOLD));
-        client.player.displayClientMessage(Component.literal("Забег завершён за " + time + " — ")
-                .withStyle(ChatFormatting.GREEN).append(item.copy().withStyle(ChatFormatting.GOLD)), false);
+        client.gui.hud.setTitle(Component.literal(title).withStyle(ChatFormatting.GOLD));
+        client.player.sendSystemMessage(Component.literal("Забег завершён за " + time + " — ")
+                .withStyle(ChatFormatting.GREEN).append(item.copy().withStyle(ChatFormatting.GOLD)));
         client.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.PLAYER_LEVELUP, 1.0F));
     }
 

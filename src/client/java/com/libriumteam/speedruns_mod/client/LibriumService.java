@@ -74,7 +74,7 @@ public final class LibriumService {
         });
     }
     public void openVerificationPage() {
-        try { net.minecraft.util.Util.getPlatform().openUri(URI.create(site+"/speedruns/connect")); }
+        try { com.mojang.blaze3d.Blaze3D.openUri(URI.create(site+"/speedruns/connect")); }
         catch(Exception e) { message="Откройте "+site+"/speedruns/connect вручную"; }
     }
     public void pollNow() { nextPoll=0; }

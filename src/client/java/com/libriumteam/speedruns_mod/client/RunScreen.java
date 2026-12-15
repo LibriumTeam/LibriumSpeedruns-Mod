@@ -1,7 +1,7 @@
 package com.libriumteam.speedruns_mod.client;
 
 import java.util.concurrent.CompletableFuture;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.ConfirmScreen;
@@ -35,7 +35,7 @@ public class RunScreen extends Screen {
         connect=addRenderableWidget(Button.builder(Component.literal("Начать и подключиться"),b->{if(s.runStatus.equals("interrupted"))s.reset("cancel");else LibriumScreen.connect(this);}).bounds(width/2-110,top+140,220,20).build());
         addRenderableWidget(Button.builder(Component.literal("Получить задание"),b->LibriumScreen.openSite(s.site+"/speedruns/start")).bounds(width/2-110,top+164,220,20).build());
         retry=addRenderableWidget(Button.builder(Component.literal("Обновить задание"),b->{server=null;pinger.removeAll();if(icon!=null){icon.close();icon=null;}lastIcon=null;s.fetch();}).bounds(width/2-110,top+188,108,20).build());
-        reset=addRenderableWidget(Button.builder(Component.literal("Сбросить"),b->minecraft.setScreen(new ConfirmScreen(yes->{minecraft.setScreen(this);if(yes)s.reset("cancel");},Component.literal("Отменить попытку?"),Component.literal("Время обнулится. Это задание можно начать заново.")))).bounds(width/2+2,top+188,108,20).build());
+        reset=addRenderableWidget(Button.builder(Component.literal("Сбросить"),b->minecraft.gui.setScreen(new ConfirmScreen(yes->{minecraft.gui.setScreen(this);if(yes)s.reset("cancel");},Component.literal("Отменить попытку?"),Component.literal("Время обнулится. Это задание можно начать заново.")))).bounds(width/2+2,top+188,108,20).build());
         addRenderableWidget(Button.builder(Component.translatable("gui.back"),b->onClose()).bounds(width/2-110,top+212,220,20).build());
         updateButtons();
     }
@@ -63,11 +63,11 @@ public class RunScreen extends Screen {
         }
     }
     @Override public void removed(){removed=true;pinger.removeAll();if(icon!=null){icon.close();icon=null;}server=null;lastIcon=null;}
-    @Override public void render(GuiGraphics g,int mx,int my,float delta){
-        super.render(g,mx,my,delta);
-        g.drawCenteredString(font,title,width/2,top,0xffffffff);
-        if(s.busy&&s.runId.isEmpty()){g.drawCenteredString(font,"Проверяем задание...",width/2,top+55,0xffdddddd);return;}
-        if(s.runId.isEmpty()){var lines=font.split(Component.literal(s.message),Math.min(width-20,260));for(int i=0;i<lines.size();i++)g.drawCenteredString(font,lines.get(i),width/2,top+50+i*10,0xffdddddd);return;}
+    @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float delta){
+        super.extractRenderState(g,mx,my,delta);
+        g.centeredText(font,title,width/2,top,0xffffffff);
+        if(s.busy&&s.runId.isEmpty()){g.centeredText(font,"Проверяем задание...",width/2,top+55,0xffdddddd);return;}
+        if(s.runId.isEmpty()){var lines=font.split(Component.literal(s.message),Math.min(width-20,260));for(int i=0;i<lines.size();i++)g.centeredText(font,lines.get(i),width/2,top+50+i*10,0xffdddddd);return;}
         int left=width/2-110,right=left+220;
         g.fill(left,top+18,right,top+70,0xaa171717);
         Identifier image=icon!=null&&lastIcon!=null?icon.textureLocation():Identifier.withDefaultNamespace("textures/misc/unknown_server.png");
@@ -76,7 +76,7 @@ public class RunScreen extends Screen {
         int statusWidth=server!=null&&server.status!=null?font.width(server.status):0;
         if(server!=null&&server.state()==ServerData.State.INCOMPATIBLE&&server.version!=null)statusWidth=font.width(server.version);
         String serverName=font.plainSubstrByWidth(s.projectName,Math.max(25,160-statusWidth));
-        g.drawString(font,serverName,left+40,top+22,0xffffffff);
+        g.text(font,serverName,left+40,top+22,0xffffffff);
         String signal="pinging_1";
         if(server!=null){
             if(server.state()==ServerData.State.UNREACHABLE) signal="unreachable";
@@ -88,11 +88,11 @@ public class RunScreen extends Screen {
             Component status=server.state()==ServerData.State.INCOMPATIBLE&&server.version!=null?server.version:server.status;
             if(status!=null){
                 int color=server.state()==ServerData.State.INCOMPATIBLE?0xffff5555:0xffaaaaaa;
-                g.drawString(font,status,right-16-font.width(status),top+22,color);
+                g.text(font,status,right-16-font.width(status),top+22,color);
             }
             if(server.motd!=null){
                 var lines=font.split(server.motd,174);
-                for(int i=0;i<Math.min(2,lines.size());i++)g.drawString(font,lines.get(i),left+40,top+34+i*10,0xffaaaaaa);
+                for(int i=0;i<Math.min(2,lines.size());i++)g.text(font,lines.get(i),left+40,top+34+i*10,0xffaaaaaa);
             }
         }
         Identifier signalIcon=Identifier.withDefaultNamespace("server_list/"+signal);
@@ -103,13 +103,13 @@ public class RunScreen extends Screen {
             String tooltip=server.state()==ServerData.State.INCOMPATIBLE?"Версия сервера отличается":server.ping>=0?server.ping+" ms":"Нет ответа";
             g.setTooltipForNextFrame(Component.literal(tooltip),mx,my);
         }
-        g.drawCenteredString(font,"Цель: получить предмет",width/2,top+78,0xffdddddd);
+        g.centeredText(font,"Цель: получить предмет",width/2,top+78,0xffdddddd);
         var item=TargetItem.resolve(s.targetId);
-        g.renderItem(new ItemStack(item==Items.AIR?Items.BARRIER:item),width/2-8,top+92);
-        g.drawCenteredString(font,TargetItem.name(s.targetId,s.targetName),width/2,top+111,0xffffdd66);
+        g.item(new ItemStack(item==Items.AIR?Items.BARRIER:item),width/2-8,top+92);
+        g.centeredText(font,TargetItem.name(s.targetId,s.targetName),width/2,top+111,0xffffdd66);
         long seconds=s.elapsedMilliseconds/1000;
         String version=item==Items.AIR?"Предмет отсутствует в этой версии Minecraft":s.runStatus.equals("running")?String.format("Пауза %02d:%02d:%02d • смерть/отмена — сброс",seconds/3600,seconds/60%60,seconds%60):"Смерть или отмена сбрасывают попытку";
-        g.drawCenteredString(font,version,width/2,top+124,0xffaaaaaa);
+        g.centeredText(font,version,width/2,top+124,0xffaaaaaa);
     }
-    @Override public void onClose(){minecraft.setScreen(parent);}
+    @Override public void onClose(){minecraft.gui.setScreen(parent);}
 }
