@@ -11,6 +11,8 @@ import java.util.concurrent.*;
 
 /** All network and credential operations are serialized away from the render thread. */
 public final class LibriumService {
+    private static final String DEVP_SITE = "https://devp.libriumhub.com";
+    private static final String DEVP_API = DEVP_SITE + "/api/speedruns";
     public static final LibriumService INSTANCE = new LibriumService();
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r,"librium-api"); t.setDaemon(true); return t; });
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
@@ -21,13 +23,31 @@ public final class LibriumService {
     private volatile int loginGeneration;
     private long accessUntil;
     private volatile long nextPoll, pollEnd;
-    public volatile String site="http://localhost:4003", api="http://localhost:4001/speedruns", nickname="", code="", message="", runId="", address="", targetId="", targetName="", version="", projectName="", runStatus="", resetNotice="";
+    public volatile String site=DEVP_SITE, api=DEVP_API, nickname="", code="", message="", runId="", address="", targetId="", targetName="", version="", projectName="", runStatus="", resetNotice="";
     public volatile boolean busy, connecting, running, startPending, startFailed, resetPending;
     public volatile long elapsedMilliseconds;
     public volatile long startNanos, stoppedNanos;
     public volatile int initialTargetCount;
     private LibriumService() { load(); if (!refresh.isEmpty()) submit(this::restore); }
-    private void load() { try { if(Files.exists(file)) { JsonObject o=JsonParser.parseString(Files.readString(file)).getAsJsonObject(); site=str(o,"site",site); api=str(o,"api",api); refresh=str(o,"refreshToken",""); if(site.equals("https://libriumhub.com") && api.equals("https://libriumhub.com/api/speedruns")){site="http://localhost:4003";api="http://localhost:4001/speedruns";refresh="";} } } catch(Exception e) { message="Ошибка чтения настроек"; } }
+    private void load() {
+        try {
+            if (!Files.exists(file)) return;
+            JsonObject config = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+            site = str(config, "site", site);
+            api = str(config, "api", api);
+            refresh = str(config, "refreshToken", "");
+            if (api.equals(DEVP_SITE + "/speedruns") || api.equals(DEVP_SITE + "/speedruns/")) {
+                api = DEVP_API;
+                refresh = "";
+            } else if (site.equals("https://libriumhub.com") && api.equals("https://libriumhub.com/api/speedruns")) {
+                site = "http://localhost:4003";
+                api = "http://localhost:4001/speedruns";
+                refresh = "";
+            }
+        } catch (Exception e) {
+            message = "Ошибка чтения настроек";
+        }
+    }
     private void save() throws Exception { Files.createDirectories(file.getParent()); JsonObject o=new JsonObject();o.addProperty("site",site);o.addProperty("api",api);o.addProperty("refreshToken",refresh);Files.writeString(file,o.toString()); }
     private static String str(JsonObject o,String key,String fallback) { return o.has(key)&&!o.get(key).isJsonNull()?o.get(key).getAsString():fallback; }
     private JsonObject post(String path,JsonObject body,boolean auth) throws Exception { return request("POST",path,body,auth); }
@@ -52,18 +72,29 @@ public final class LibriumService {
     private void restore() throws Exception { refresh();nickname=str(request("GET","/mod/auth/me",null,true),"nickname",""); }
     private static final class RemoteApiException extends Exception {
         final String code;
-        RemoteApiException(String code,int status){super("Сервер ответил: HTTP "+status);this.code=code;}
+        final int status;
+        RemoteApiException(String code,int status){super("Сервер ответил: HTTP "+status);this.code=code;this.status=status;}
     }
     private static final class NoActiveRunException extends Exception {
         NoActiveRunException(){super("Нет задания. Зайдите на сайт и получите его.");}
     }
-    private void submit(Checked task) { if(busy)return;busy=true;worker.submit(()->{try {task.run();} catch(Exception e){if(running)stoppedNanos=0;message=e instanceof NoActiveRunException ? e.getMessage() : e instanceof java.net.ConnectException ? "Нет связи с локальным сервером Librium" : "Ошибка: "+e.getMessage();} finally {busy=false;}}); }
+    private void submit(Checked task) { if(busy)return;busy=true;worker.submit(()->{try {task.run();} catch(Exception e){if(running)stoppedNanos=0;message=e instanceof NoActiveRunException ? e.getMessage() : e instanceof java.net.ConnectException ? "Нет связи с сервером Librium" : e instanceof HttpTimeoutException ? "Сервер Librium не ответил вовремя. Повторите запрос." : "Ошибка: "+e.getMessage();} finally {busy=false;}}); }
     @FunctionalInterface private interface Checked { void run() throws Exception; }
     public void login() {
+        if (busy) return;
         final int generation=++loginGeneration;
         code=""; device=""; message="Получаем код привязки...";
         submit(()->{
-            JsonObject o=post("/mod/auth/device",null,false);
+            JsonObject o;
+            try {
+                o = post("/mod/auth/device", null, false);
+            } catch (RemoteApiException e) {
+                if (e.status == 404)
+                    throw new IllegalStateException("API привязки недоступен. Проверьте адрес API в настройках мода.");
+                if (e.status == 429)
+                    throw new IllegalStateException("Слишком много запросов кода. Попробуйте позже.");
+                throw e;
+            }
             if(generation!=loginGeneration)return;
             device=str(o,"deviceCode",""); code=str(o,"userCode","");
             if(device.isEmpty()||code.isEmpty())throw new IllegalStateException("Сервер не вернул код привязки");
