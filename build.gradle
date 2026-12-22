@@ -37,7 +37,7 @@ dependencies {
     compileOnly("com.terraformersmc:modmenu:21.0.3") { transitive = false }
 }
 
-// Small, dependency-free regression checks for multiplayer transitions.
+// Small, dependency-free regression checks for multiplayer transitions and client configuration.
 sourceSets {
 	transitionTest {
 		compileClasspath += sourceSets.main.output
@@ -51,8 +51,15 @@ tasks.register('verifyConnectionTransitions', JavaExec) {
 	mainClass = 'com.libriumteam.speedruns_mod.ConnectionTransitionPolicyTest'
 }
 
+tasks.register('verifyLibriumConfig', JavaExec) {
+	dependsOn tasks.named('compileTransitionTestJava')
+	classpath = sourceSets.transitionTest.runtimeClasspath
+	mainClass = 'com.libriumteam.speedruns_mod.LibriumConfigTest'
+}
+
 tasks.named('check') {
 	dependsOn tasks.named('verifyConnectionTransitions')
+	dependsOn tasks.named('verifyLibriumConfig')
 }
 
 processResources {
