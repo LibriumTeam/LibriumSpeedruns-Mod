@@ -14,7 +14,8 @@ import java.util.concurrent.*;
 public final class LibriumService {
     public static final LibriumService INSTANCE = new LibriumService();
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r,"librium-api"); t.setDaemon(true); return t; });
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+    // Local dev proxies such as Next.js drop cleartext h2c upgrade requests without a response.
+    private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(10)).build();
     private final Path file = FabricLoader.getInstance().getConfigDir().resolve("librium-speedruns.json");
     private String access="", refresh="", tokenApi="";
     private String resetRunId="", resetRequestId="", resetReason="";
@@ -90,7 +91,7 @@ public final class LibriumService {
     private static final class NoActiveRunException extends Exception {
         NoActiveRunException(){super("Нет задания. Зайдите на сайт и получите его.");}
     }
-    private void submit(Checked task) { if(busy)return;busy=true;worker.submit(()->{try {task.run();} catch(Exception e){if(running)stoppedNanos=0;message=e instanceof NoActiveRunException ? e.getMessage() : e instanceof java.net.ConnectException ? "Нет связи с сервером Librium" : e instanceof HttpTimeoutException ? "Сервер Librium не ответил вовремя. Повторите запрос." : "Ошибка: "+e.getMessage();} finally {busy=false;}}); }
+    private void submit(Checked task) { if(busy)return;busy=true;worker.submit(()->{try {task.run();} catch(Exception e){if(running)stoppedNanos=0;message=e instanceof NoActiveRunException ? e.getMessage() : e instanceof java.net.ConnectException ? "Нет связи с сервером Librium" : e instanceof HttpTimeoutException ? "Сервер Librium не ответил вовремя. Повторите запрос." : e instanceof java.io.IOException ? "Соединение с сервером Librium прервано. Проверьте адрес API и доступность сервера." : "Ошибка: "+e.getMessage();} finally {busy=false;}}); }
     @FunctionalInterface private interface Checked { void run() throws Exception; }
     public void login() {
         if (busy) return;
