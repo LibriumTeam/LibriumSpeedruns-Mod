@@ -21,11 +21,11 @@ public final class LibriumService {
     private String resetRunId="", resetRequestId="", resetReason="";
     private volatile String device="";
     private volatile int loginGeneration;
-    private long accessUntil;
+    private volatile long accessUntil;
     private volatile long nextPoll, pollEnd;
     public volatile String site=LibriumConfig.DEFAULT_SITE, api=LibriumConfig.DEFAULT_API, nickname="", code="", message="", runId="", address="", targetId="", targetName="", version="", projectName="", runStatus="", resetNotice="";
     public volatile boolean busy, connecting, running, startPending, startFailed, resetPending;
-    public volatile long elapsedMilliseconds;
+    public volatile long elapsedMilliseconds, revision;
     public volatile long startNanos, stoppedNanos;
     public volatile int initialTargetCount;
     private LibriumService() { load(); if (!refresh.isEmpty()) submit(this::restore); }
@@ -65,6 +65,10 @@ public final class LibriumService {
     private static String str(JsonObject o,String key,String fallback) { return o.has(key)&&!o.get(key).isJsonNull()?o.get(key).getAsString():fallback; }
     private JsonObject post(String path,JsonObject body,boolean auth) throws Exception { return request("POST",path,body,auth); }
     private JsonObject request(String method,String path,JsonObject body,boolean auth) throws Exception {
+        if(auth) { synchronized(this) { return requestLocked(method,path,body,true); } }
+        return requestLocked(method,path,body,false);
+    }
+    private JsonObject requestLocked(String method,String path,JsonObject body,boolean auth) throws Exception {
         if(auth && System.currentTimeMillis()>=accessUntil) refresh();
         HttpRequest.Builder b=HttpRequest.newBuilder(URI.create(api+path)).timeout(Duration.ofSeconds(15)).header("Accept","application/json");
         if(auth)b.header("Authorization","Bearer "+access);
@@ -80,15 +84,15 @@ public final class LibriumService {
         if(!envelope.has("data")) throw new IllegalStateException("Некорректный ответ сервера");
         JsonElement data=envelope.get("data");return data.isJsonObject()?data.getAsJsonObject():new JsonObject();
     }
-    private void tokens(JsonObject o) throws Exception { access=str(o,"accessToken","");refresh=str(o,"refreshToken","");tokenApi=refresh.isEmpty()?"":api;accessUntil=System.currentTimeMillis()+800_000;save(); }
-    private void refresh() throws Exception { if(refresh.isEmpty())throw new IllegalStateException("Требуется вход");JsonObject b=new JsonObject();b.addProperty("refreshToken",refresh);tokens(post("/mod/auth/refresh",b,false)); }
+    private synchronized void tokens(JsonObject o) throws Exception { access=str(o,"accessToken","");refresh=str(o,"refreshToken","");tokenApi=refresh.isEmpty()?"":api;accessUntil=System.currentTimeMillis()+800_000;save(); }
+    private synchronized void refresh() throws Exception { if(refresh.isEmpty())throw new RemoteApiException("REAUTH_REQUIRED",401);JsonObject b=new JsonObject();b.addProperty("refreshToken",refresh);tokens(post("/mod/auth/refresh",b,false)); }
     private void restore() throws Exception { refresh();nickname=str(request("GET","/mod/auth/me",null,true),"nickname",""); }
-    private static final class RemoteApiException extends Exception {
+    static final class RemoteApiException extends Exception {
         final String code;
         final int status;
         RemoteApiException(String code,int status){super("Сервер ответил: HTTP "+status);this.code=code;this.status=status;}
     }
-    private static final class NoActiveRunException extends Exception {
+    static final class NoActiveRunException extends Exception {
         NoActiveRunException(){super("Нет задания. Зайдите на сайт и получите его.");}
     }
     private void submit(Checked task) { if(busy)return;busy=true;worker.submit(()->{try {task.run();} catch(Exception e){if(running)stoppedNanos=0;message=e instanceof NoActiveRunException ? e.getMessage() : e instanceof java.net.ConnectException ? "Нет связи с сервером Librium" : e instanceof HttpTimeoutException ? "Сервер Librium не ответил вовремя. Повторите запрос." : e instanceof java.io.IOException ? "Соединение с сервером Librium прервано. Проверьте адрес API и доступность сервера." : "Ошибка: "+e.getMessage();} finally {busy=false;}}); }
@@ -118,8 +122,9 @@ public final class LibriumService {
         });
     }
     public void openVerificationPage() {
-        try { com.mojang.blaze3d.Blaze3D.openUri(URI.create(site+"/speedruns/connect")); }
-        catch(Exception e) { message="Откройте "+site+"/speedruns/connect вручную"; }
+        String target = site + "/speedruns/connect" + (code.matches("[A-F0-9]{8}") ? "?code=" + code : "");
+        try { com.mojang.blaze3d.Blaze3D.openUri(URI.create(target)); }
+        catch(Exception e) { message="Откройте "+target+" вручную"; }
     }
     public void pollNow() { nextPoll=0; }
     public void cancelLogin() { ++loginGeneration; device=""; code=""; message="Привязка отменена"; }
@@ -134,24 +139,49 @@ public final class LibriumService {
             JsonObject o=post("/mod/auth/token",b,false);
             if(generation!=loginGeneration)return;
             String status=str(o,"status","");
-            if(status.equals("approved")){tokens(o);device="";code="";nickname=str(request("GET","/mod/auth/me",null,true),"nickname","");message="Аккаунт привязан";}
+            if(status.equals("approved")){tokens(o);device="";code="";nickname=str(request("GET","/mod/auth/me",null,true),"nickname","");message="Аккаунт привязан";LibriumRealtime.INSTANCE.onAuthenticated();}
             else if(status.equals("denied")){device="";code="";message="Привязка отклонена на сайте";}
             else if(status.equals("pending")){message="Ожидаем подтверждения на сайте";}
         });
     }
-    public void logout(){submit(()->{post("/mod/auth/logout",null,true);refresh="";tokenApi="";access="";nickname="";runId="";save();message="Вы вышли";});}
-    private void readRun(JsonObject o){
+    public void logout(){submit(()->{post("/mod/auth/logout",null,true);LibriumRealtime.INSTANCE.onLoggedOut();synchronized(this){refresh="";tokenApi="";access="";accessUntil=0;nickname="";runId="";save();}message="Вы вышли";});}
+    public record RunSnapshot(String runId,String address,String targetId,String targetName,String projectName,String version,String status,long elapsedMilliseconds,long revision){}
+    public record RealtimeCredentials(String url,String accessToken,long expiresAt){}
+    private RunSnapshot parseRun(JsonObject o){
         String id=str(o,"runId","");String server=str(o,"address","");String target=str(o,"targetId","");
         if(id.isEmpty()||server.isEmpty()||target.isEmpty())throw new IllegalStateException("Сервер вернул неполное задание");
-        address=server;targetId=target;targetName=str(o,"targetName",target);projectName=str(o,"projectName","Сервер Minecraft");version=str(o,"minecraftVersion","");runStatus=str(o,"status","");
-        elapsedMilliseconds=o.has("elapsedMilliseconds")&&!o.get("elapsedMilliseconds").isJsonNull()?o.get("elapsedMilliseconds").getAsLong():0;runId=id;
+        long elapsed=o.has("elapsedMilliseconds")&&!o.get("elapsedMilliseconds").isJsonNull()?o.get("elapsedMilliseconds").getAsLong():0;
+        long rev=o.has("revision")&&!o.get("revision").isJsonNull()?o.get("revision").getAsLong():0;
+        return new RunSnapshot(id,server,target,str(o,"targetName",target),str(o,"projectName","Сервер Minecraft"),str(o,"minecraftVersion",""),str(o,"status",""),elapsed,rev);
     }
+    private void applySnapshot(RunSnapshot snapshot){
+        runId=snapshot.runId();address=snapshot.address();targetId=snapshot.targetId();targetName=snapshot.targetName();projectName=snapshot.projectName();version=snapshot.version();runStatus=snapshot.status();elapsedMilliseconds=snapshot.elapsedMilliseconds();revision=snapshot.revision();
+    }
+    private void clearRun(){runId="";address="";targetId="";targetName="";projectName="";version="";runStatus="";elapsedMilliseconds=0;revision=0;running=false;connecting=false;startPending=false;startFailed=false;stoppedNanos=0;}
+    private void readRun(JsonObject o){applySnapshot(parseRun(o));}
     public void fetch(){
         if(busy){message="Дождитесь завершения запроса";return;}
-        runId=""; address=""; targetId=""; targetName=""; projectName=""; version="";
         if(nickname.isEmpty()){message="Сначала привяжите аккаунт";return;}
         message="Проверяем задание...";
-        submit(()->{readRun(request("GET","/mod/runs/current",null,true));message=runStatus.equals("interrupted")?"Предыдущая попытка прервана. Начните её заново.":runStatus.equals("running")?"Забег можно продолжить": "Задание загружено";});
+        submit(()->{try{applySnapshot(parseRun(request("GET","/mod/runs/current",null,true)));message=runStatus.equals("interrupted")?"Предыдущая попытка прервана. Начните её заново.":runStatus.equals("running")?"Забег можно продолжить": "Задание загружено";}catch(NoActiveRunException noRun){clearRun();message=noRun.getMessage();}});
+    }
+    public synchronized boolean hasStoredSession(){return !refresh.isEmpty();}
+    public synchronized RealtimeCredentials realtimeCredentials() throws Exception { return realtimeCredentials(false); }
+    public synchronized RealtimeCredentials realtimeCredentials(boolean forceRefresh) throws Exception {
+        if(refresh.isEmpty())throw new RemoteApiException("REAUTH_REQUIRED",401);
+        if(forceRefresh||access.isEmpty()||System.currentTimeMillis()>=accessUntil-60_000L)refresh();
+        if(access.isEmpty())throw new RemoteApiException("REAUTH_REQUIRED",401);
+        URI base=URI.create(api);
+        String scheme="https".equalsIgnoreCase(base.getScheme())?"wss":"ws";
+        String path=base.getRawPath();if(path==null)path="";while(path.endsWith("/"))path=path.substring(0,path.length()-1);
+        return new RealtimeCredentials(scheme+"://"+base.getRawAuthority()+path+"/realtime",access,accessUntil);
+    }
+    public RunSnapshot fetchRealtimeSnapshotOrNull() throws Exception {
+        try{return parseRun(request("GET","/mod/runs/current",null,true));}catch(NoActiveRunException noRun){return null;}
+    }
+    public void applyRealtimeSnapshot(RunSnapshot snapshot){if(snapshot==null)clearRun();else applySnapshot(snapshot);}
+    public void clearLocalSession(String notice){
+        synchronized(this){access="";accessUntil=0;refresh="";tokenApi="";nickname="";clearRun();try{save();}catch(Exception ignored){}message=notice;}
     }
     public void event(String type){ event(type, null); }
 

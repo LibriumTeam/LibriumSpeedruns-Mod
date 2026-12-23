@@ -27,6 +27,7 @@ public class RunScreen extends Screen {
     private byte[] lastIcon;
     private Button connect, retry, reset;
     private volatile boolean removed;
+    private String serverKey="";
     private int top;
     private long pingStarted;
     public RunScreen(Screen parent){super(Component.literal("Ваше задание"));this.parent=parent;}
@@ -34,7 +35,7 @@ public class RunScreen extends Screen {
         removed=false;top=Math.max(8,Math.min(height/2-116,height-236));
         connect=addRenderableWidget(Button.builder(Component.literal("Начать и подключиться"),b->{if(s.runStatus.equals("interrupted"))s.reset("cancel");else LibriumScreen.connect(this);}).bounds(width/2-110,top+140,220,20).build());
         addRenderableWidget(Button.builder(Component.literal("Получить задание"),b->LibriumScreen.openSite(s.site+"/speedruns/start")).bounds(width/2-110,top+164,220,20).build());
-        retry=addRenderableWidget(Button.builder(Component.literal("Обновить задание"),b->{server=null;pinger.removeAll();if(icon!=null){icon.close();icon=null;}lastIcon=null;s.fetch();}).bounds(width/2-110,top+188,108,20).build());
+        retry=addRenderableWidget(Button.builder(Component.literal("Обновить задание"),b->{clearServer();s.fetch();}).bounds(width/2-110,top+188,108,20).build());
         reset=addRenderableWidget(Button.builder(Component.literal("Сбросить"),b->minecraft.gui.setScreen(new ConfirmScreen(yes->{minecraft.gui.setScreen(this);if(yes)s.reset("cancel");},Component.literal("Отменить попытку?"),Component.literal("Время обнулится. Это задание можно начать заново.")))).bounds(width/2+2,top+188,108,20).build());
         addRenderableWidget(Button.builder(Component.translatable("gui.back"),b->onClose()).bounds(width/2-110,top+212,220,20).build());
         updateButtons();
@@ -42,6 +43,8 @@ public class RunScreen extends Screen {
     private void updateButtons(){connect.active=!s.busy&&!s.runId.isEmpty()&&!s.address.isEmpty();connect.setMessage(Component.literal(s.runStatus.equals("interrupted")?"Подготовить новую попытку":s.runStatus.equals("running")?"Продолжить и подключиться":"Начать и подключиться"));retry.active=!s.busy;reset.active=!s.busy&&!s.runId.isEmpty()&&s.runStatus.equals("running");}
     @Override public void tick(){
         super.tick();updateButtons();pinger.tick();
+        String nextServerKey=s.runId+"|"+s.address+"|"+s.targetId;
+        if(!nextServerKey.equals(serverKey)){clearServer();serverKey=nextServerKey;}
         if(server==null&&!s.busy&&!s.runId.isEmpty()){
             ServerData data=new ServerData(s.projectName,s.address,ServerData.Type.OTHER);data.setState(ServerData.State.PINGING);server=data;pingStarted=System.currentTimeMillis();
             icon=FaviconTexture.forServer(minecraft.getTextureManager(),s.address);
@@ -62,10 +65,13 @@ public class RunScreen extends Screen {
             byte[] bytes=server.getIconBytes();lastIcon=bytes;try {if(bytes==null)icon.clear();else icon.upload(NativeImage.read(bytes));}catch(Exception e){icon.clear();}
         }
     }
-    @Override public void removed(){removed=true;pinger.removeAll();if(icon!=null){icon.close();icon=null;}server=null;lastIcon=null;}
+    private void clearServer(){server=null;pinger.removeAll();if(icon!=null){icon.close();icon=null;}lastIcon=null;}
+    @Override public void removed(){removed=true;clearServer();}
     @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float delta){
         super.extractRenderState(g,mx,my,delta);
         g.centeredText(font,title,width/2,top,0xffffffff);
+        var realtime=LibriumRealtime.INSTANCE;
+        if(realtime.state()!=com.libriumteam.speedruns_mod.RealtimeState.CONNECTED){g.centeredText(font,realtime.stateMessage(),width/2,top+12,realtime.state()==com.libriumteam.speedruns_mod.RealtimeState.RECONNECTING?0xffffdd66:0xffff9999);}
         if(s.busy&&s.runId.isEmpty()){g.centeredText(font,"Проверяем задание...",width/2,top+55,0xffdddddd);return;}
         if(s.runId.isEmpty()){var lines=font.split(Component.literal(s.message),Math.min(width-20,260));for(int i=0;i<lines.size();i++)g.centeredText(font,lines.get(i),width/2,top+50+i*10,0xffdddddd);return;}
         int left=width/2-110,right=left+220;

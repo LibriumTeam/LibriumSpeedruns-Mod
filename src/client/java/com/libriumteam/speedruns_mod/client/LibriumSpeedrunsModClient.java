@@ -29,6 +29,7 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
     private final ConnectionTransitionPolicy connectionPolicy=new ConnectionTransitionPolicy();
     @Override public void onInitializeClient() {
         LibriumService s=LibriumService.INSTANCE;
+        LibriumRealtime.INSTANCE.start();
         ScreenEvents.AFTER_INIT.register((client,screen,w,h)->{
             if(screen instanceof TitleScreen){
                 var buttons=Screens.getWidgets(screen);
@@ -47,6 +48,12 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
                     ScreenEvents.afterExtract(screen).register((ignored, graphics, mouseX, mouseY, delta) -> {
                         if (speedruns.visible && speedruns.getWidth() >= client.font.width(speedruns.getMessage()) + 44)
                             MenuIcons.draw(graphics, MenuIcons.BLAZE_POWDER, speedruns.getX()+5, speedruns.getY()+2);
+                        if (LibriumRealtime.INSTANCE.hasUnread() && speedruns.visible) {
+                            int dotX = speedruns.getX() + speedruns.getWidth() - 10;
+                            int dotY = speedruns.getY() + 7;
+                            graphics.fill(dotX - 1, dotY - 1, dotX + 4, dotY + 4, 0xff171717);
+                            graphics.fill(dotX, dotY, dotX + 3, dotY + 3, 0xffffcc33);
+                        }
                     });
                 }
             }else if(screen instanceof JoinMultiplayerScreen)Screens.getWidgets(screen).add(Button.builder(Component.literal("Librium Speedruns"),b->LibriumScreen.openRun(screen)).bounds(w/2-100,8,200,20).build());
@@ -71,6 +78,7 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
             }
         });
         ClientTickEvents.END_CLIENT_TICK.register(client->{
+            LibriumRealtime.INSTANCE.tick(client);
             s.poll();
             if(s.connecting&&!s.running&&!s.busy&&client.player!=null&&client.level!=null){
                 var actual=client.getCurrentServer();
@@ -115,6 +123,7 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
             }
         });
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT,Identifier.fromNamespaceAndPath("speedruns-mod","run"),(graphics,tickCounter)->{
+            LibriumRealtime.INSTANCE.renderHud(graphics,net.minecraft.client.Minecraft.getInstance().font);
             if(!(s.running||s.startPending||s.startFailed||!s.resetNotice.isEmpty()))return;
             var client=net.minecraft.client.Minecraft.getInstance();if(client.player==null||client.level==null)return;
             if(!s.resetNotice.isEmpty()){
