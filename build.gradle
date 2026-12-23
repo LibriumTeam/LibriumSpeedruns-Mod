@@ -41,7 +41,9 @@ dependencies {
 sourceSets {
 	transitionTest {
 		compileClasspath += sourceSets.main.output
+		compileClasspath += sourceSets.main.compileClasspath
 		runtimeClasspath += sourceSets.main.output
+		runtimeClasspath += sourceSets.main.runtimeClasspath
 	}
 }
 
@@ -57,9 +59,16 @@ tasks.register('verifyLibriumConfig', JavaExec) {
 	mainClass = 'com.libriumteam.speedruns_mod.LibriumConfigTest'
 }
 
+tasks.register('verifyRealtimePolicy', JavaExec) {
+	dependsOn tasks.named('compileTransitionTestJava')
+	classpath = sourceSets.transitionTest.runtimeClasspath
+	mainClass = 'com.libriumteam.speedruns_mod.RealtimePolicyTest'
+}
+
 tasks.named('check') {
 	dependsOn tasks.named('verifyConnectionTransitions')
 	dependsOn tasks.named('verifyLibriumConfig')
+	dependsOn tasks.named('verifyRealtimePolicy')
 }
 
 processResources {
