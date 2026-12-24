@@ -63,7 +63,7 @@ public final class LibriumRealtime {
     private volatile boolean unread, pendingHudNotice;
     private volatile String hudText = "";
     private volatile long hudUntil;
-    private long generation;
+    private volatile long generation;
     private ScheduledFuture<?> reconnectFuture;
     private int reconnectAttempts;
     private boolean forceRefreshNext;
@@ -107,7 +107,7 @@ public final class LibriumRealtime {
 
     public void onLoggedOut() {
         synchronized (connectionLock) {
-            manualStop = true; terminal = false; generation++; cancelReconnectLocked();
+            manualStop = true; terminal = false; generation++; syncSerial.incrementAndGet(); cancelReconnectLocked();
             WebSocket current = socket; socket = null; if (current != null) current.abort();
             state = RealtimeState.DISCONNECTED; detail = "Вы вышли из аккаунта"; unread = false; pendingHudNotice = false; hudUntil = 0;
         }
@@ -127,7 +127,7 @@ public final class LibriumRealtime {
             if (manualStop) return;
             syncOnly = state == RealtimeState.SYNC_FAILED;
             if (syncOnly) { state = RealtimeState.CONNECTED; detail = state.message(); }
-            else if (state == RealtimeState.DISCONNECTED) { terminal = false; reconnectAttempts = 0; cancelReconnectLocked(); }
+            else if (state.canRetry()) { terminal = false; reconnectAttempts = 0; cancelReconnectLocked(); }
             else return;
         }
         if (syncOnly) scheduleSync(); else scheduleConnect(0L, forceRefreshNext);
@@ -199,6 +199,10 @@ public final class LibriumRealtime {
             credentials = service.realtimeCredentials(forceRefresh);
         } catch (LibriumService.RemoteApiException error) {
             synchronized (connectionLock) { if (myGeneration != generation) return; }
+            if (!error.sessionExpired()) {
+                connectionFailed(myGeneration, error, forceRefresh);
+                return;
+            }
             boolean revoked = "REVOKED".equals(error.code);
             terminate(revoked ? RealtimeState.DEVICE_REVOKED : RealtimeState.AUTH_EXPIRED, revoked ? RealtimeState.DEVICE_REVOKED.message() : RealtimeState.AUTH_EXPIRED.message(), true);
             return;
@@ -223,7 +227,8 @@ public final class LibriumRealtime {
             int status = handshake.getResponse().statusCode();
             if (status == 401 && !alreadyRefreshed) { scheduleReconnect(0L, true); return; }
             if (status == 401) { terminate(RealtimeState.AUTH_EXPIRED, RealtimeState.AUTH_EXPIRED.message(), true); return; }
-            if (status == 404 || status == 426) { terminate(RealtimeState.INCOMPATIBLE_CLIENT, RealtimeState.INCOMPATIBLE_CLIENT.message(), false); return; }
+            RealtimeState fallback = RealtimeState.handshakeFallback(status);
+            if (fallback != null) { terminate(fallback, fallback.message(), false); return; }
         }
         synchronized (connectionLock) { reconnectAttempts++; }
         long delay = RealtimeBackoff.delayMillis(reconnectAttempts, ThreadLocalRandom.current().nextDouble());
@@ -248,7 +253,7 @@ public final class LibriumRealtime {
 
     private void terminate(RealtimeState next, String message, boolean clearSession) {
         synchronized (connectionLock) {
-            terminal = true; generation++; cancelReconnectLocked();
+            terminal = true; generation++; syncSerial.incrementAndGet(); cancelReconnectLocked();
             WebSocket current = socket; socket = null; if (current != null) current.abort();
             state = next; detail = message;
         }
@@ -279,7 +284,8 @@ public final class LibriumRealtime {
             case "client.open_run" -> {
                 String commandId = string(event.data(), "commandId"), runId = string(event.data(), "runId");
                 if (commandId.isEmpty() || runId.isEmpty()) return;
-                network.submit(() -> refreshBeforeCommand(commandId, runId));
+                long commandGeneration = generation;
+                network.submit(() -> refreshBeforeCommand(commandId, runId, commandGeneration));
             }
             case "connection.superseded" -> terminate(RealtimeState.SESSION_SUPERSEDED, RealtimeState.SESSION_SUPERSEDED.message(), false);
             case "connection.revoked" -> {
@@ -298,10 +304,10 @@ public final class LibriumRealtime {
                 LibriumService.RunSnapshot snapshot = service.fetchRealtimeSnapshotOrNull();
                 if (serial != syncSerial.get()) return;
                 lastSyncAt = System.currentTimeMillis();
-                Minecraft.getInstance().execute(() -> applySyncedSnapshot(snapshot));
+                Minecraft.getInstance().execute(() -> { if (serial == syncSerial.get()) applySyncedSnapshot(snapshot); });
             } catch (LibriumService.RemoteApiException error) {
                 if (serial != syncSerial.get()) return;
-                if ("REAUTH_REQUIRED".equals(error.code) || "EXPIRED".equals(error.code) || "REVOKED".equals(error.code)) {
+                if (error.sessionExpired()) {
                     boolean revoked = "REVOKED".equals(error.code);
                     terminate(revoked ? RealtimeState.DEVICE_REVOKED : RealtimeState.AUTH_EXPIRED, revoked ? RealtimeState.DEVICE_REVOKED.message() : RealtimeState.AUTH_EXPIRED.message(), true);
                 } else syncFailed();
@@ -339,15 +345,16 @@ public final class LibriumRealtime {
         }
     }
 
-    private void refreshBeforeCommand(String commandId, String runId) {
+    private void refreshBeforeCommand(String commandId, String runId, long commandGeneration) {
         try {
             LibriumService.RunSnapshot snapshot = service.fetchRealtimeSnapshotOrNull();
             Minecraft.getInstance().execute(() -> {
+                if (generation != commandGeneration) return;
                 service.applyRealtimeSnapshot(snapshot);
                 completeOpenCommand(commandId, runId);
             });
         } catch (Exception error) {
-            sendCommandAck(commandId, "rejected", "SYNC_FAILED");
+            if (generation == commandGeneration) sendCommandAck(commandId, "rejected", "SYNC_FAILED");
         }
     }
 

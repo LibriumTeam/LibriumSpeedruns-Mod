@@ -80,6 +80,10 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(client->{
             LibriumRealtime.INSTANCE.tick(client);
             s.poll();
+            if (s.connecting && client.player == null && (client.gui.screen() instanceof DisconnectedScreen || client.gui.screen() instanceof RunScreen)) {
+                s.connecting = false;
+                s.message = "Подключение не завершилось. Можно повторить попытку.";
+            }
             if(s.connecting&&!s.running&&!s.busy&&client.player!=null&&client.level!=null){
                 var actual=client.getCurrentServer();
                 var expected=net.minecraft.client.multiplayer.resolver.ServerAddress.parseString(s.address);

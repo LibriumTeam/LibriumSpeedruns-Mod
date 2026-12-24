@@ -17,18 +17,20 @@ public final class LibriumService {
     // Local dev proxies such as Next.js drop cleartext h2c upgrade requests without a response.
     private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(10)).build();
     private final Path file = FabricLoader.getInstance().getConfigDir().resolve("librium-speedruns.json");
-    private String access="", refresh="", tokenApi="";
+    private String access="", tokenApi="";
+    private volatile String refresh="";
     private String resetRunId="", resetRequestId="", resetReason="";
     private volatile String device="";
     private volatile int loginGeneration;
     private volatile long accessUntil;
-    private volatile long nextPoll, pollEnd;
+    private static final long MIN_POLL_INTERVAL_MS = 8_000;
+    private volatile long nextPoll, pollEnd, lastPoll, pollInterval = MIN_POLL_INTERVAL_MS;
     public volatile String site=LibriumConfig.DEFAULT_SITE, api=LibriumConfig.DEFAULT_API, nickname="", code="", message="", runId="", address="", targetId="", targetName="", version="", projectName="", runStatus="", resetNotice="";
     public volatile boolean busy, connecting, running, startPending, startFailed, resetPending;
     public volatile long elapsedMilliseconds, revision;
     public volatile long startNanos, stoppedNanos;
     public volatile int initialTargetCount;
-    private LibriumService() { load(); if (!refresh.isEmpty()) submit(this::restore); }
+    private LibriumService() { load(); if (hasStoredSession()) restoreAccount(); }
     private void load() {
         try {
             boolean exists = Files.exists(file);
@@ -65,11 +67,18 @@ public final class LibriumService {
     private static String str(JsonObject o,String key,String fallback) { return o.has(key)&&!o.get(key).isJsonNull()?o.get(key).getAsString():fallback; }
     private JsonObject post(String path,JsonObject body,boolean auth) throws Exception { return request("POST",path,body,auth); }
     private JsonObject request(String method,String path,JsonObject body,boolean auth) throws Exception {
-        if(auth) { synchronized(this) { return requestLocked(method,path,body,true); } }
+        if(auth) { synchronized(this) {
+            if (System.currentTimeMillis() >= accessUntil) refresh();
+            try { return requestLocked(method,path,body,true); }
+            catch (RemoteApiException error) {
+                if (error.status != 401) throw error;
+                refresh();
+                return requestLocked(method,path,body,true);
+            }
+        } }
         return requestLocked(method,path,body,false);
     }
     private JsonObject requestLocked(String method,String path,JsonObject body,boolean auth) throws Exception {
-        if(auth && System.currentTimeMillis()>=accessUntil) refresh();
         HttpRequest.Builder b=HttpRequest.newBuilder(URI.create(api+path)).timeout(Duration.ofSeconds(15)).header("Accept","application/json");
         if(auth)b.header("Authorization","Bearer "+access);
         if(method.equals("POST")) b.header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofString(body==null?"{}":body.toString())); else b.GET();
@@ -84,23 +93,55 @@ public final class LibriumService {
         if(!envelope.has("data")) throw new IllegalStateException("Некорректный ответ сервера");
         JsonElement data=envelope.get("data");return data.isJsonObject()?data.getAsJsonObject():new JsonObject();
     }
-    private synchronized void tokens(JsonObject o) throws Exception { access=str(o,"accessToken","");refresh=str(o,"refreshToken","");tokenApi=refresh.isEmpty()?"":api;accessUntil=System.currentTimeMillis()+800_000;save(); }
+    private synchronized void tokens(JsonObject o) throws Exception {
+        String newAccess = str(o,"accessToken",""), newRefresh = str(o,"refreshToken","");
+        if (newAccess.isEmpty() || newRefresh.isEmpty()) throw new IllegalStateException("Сервер не вернул данные для входа");
+        long expiresIn = o.has("expiresIn") ? o.get("expiresIn").getAsLong() : 900;
+        access = newAccess; refresh = newRefresh; tokenApi = api;
+        accessUntil = System.currentTimeMillis() + Math.max(1, expiresIn - 15) * 1_000L;
+        save();
+    }
     private synchronized void refresh() throws Exception { if(refresh.isEmpty())throw new RemoteApiException("REAUTH_REQUIRED",401);JsonObject b=new JsonObject();b.addProperty("refreshToken",refresh);tokens(post("/mod/auth/refresh",b,false)); }
-    private void restore() throws Exception { refresh();nickname=str(request("GET","/mod/auth/me",null,true),"nickname",""); }
+    private void readAccount() throws Exception {
+        nickname = str(request("GET","/mod/auth/me",null,true),"nickname","");
+        if (nickname.isBlank()) throw new IllegalStateException("Сервер не вернул имя аккаунта. Повторите проверку.");
+        message = "Аккаунт привязан";
+    }
+    public void restoreAccount() {
+        if (busy || !hasStoredSession()) return;
+        message = "Проверяем аккаунт…";
+        submit(this::readAccount);
+    }
     static final class RemoteApiException extends Exception {
         final String code;
         final int status;
         RemoteApiException(String code,int status){super("Сервер ответил: HTTP "+status);this.code=code;this.status=status;}
+        boolean sessionExpired(){return status == 401 || code.equals("REAUTH_REQUIRED") || code.equals("EXPIRED") || code.equals("REVOKED");}
     }
     static final class NoActiveRunException extends Exception {
         NoActiveRunException(){super("Нет задания. Зайдите на сайт и получите его.");}
     }
-    private void submit(Checked task) { if(busy)return;busy=true;worker.submit(()->{try {task.run();} catch(Exception e){if(running)stoppedNanos=0;message=e instanceof NoActiveRunException ? e.getMessage() : e instanceof java.net.ConnectException ? "Нет связи с сервером Librium" : e instanceof HttpTimeoutException ? "Сервер Librium не ответил вовремя. Повторите запрос." : e instanceof java.io.IOException ? "Соединение с сервером Librium прервано. Проверьте адрес API и доступность сервера." : "Ошибка: "+e.getMessage();} finally {busy=false;}}); }
+    private void submit(Checked task) {
+        if (busy) return;
+        busy=true;
+        worker.submit(()->{
+            try { task.run(); }
+            catch(Exception e) {
+                if (running) stoppedNanos=0;
+                if (e instanceof RemoteApiException error && error.sessionExpired() && hasStoredSession()) {
+                    LibriumRealtime.INSTANCE.onLoggedOut();
+                    clearLocalSession("Привязка больше не действует. Привяжите аккаунт заново.");
+                } else {
+                    message=e instanceof NoActiveRunException ? e.getMessage() : e instanceof java.net.ConnectException ? "Нет связи с сервером Librium" : e instanceof HttpTimeoutException ? "Сервер Librium не ответил вовремя. Повторите запрос." : e instanceof java.io.IOException ? "Соединение с сервером Librium прервано. Проверьте адрес API и доступность сервера." : "Ошибка: "+e.getMessage();
+                }
+            } finally { busy=false; }
+        });
+    }
     @FunctionalInterface private interface Checked { void run() throws Exception; }
     public void login() {
         if (busy) return;
         final int generation=++loginGeneration;
-        code=""; device=""; message="Получаем код привязки...";
+        code=""; device=""; lastPoll=0; message="Получаем код привязки...";
         submit(()->{
             JsonObject o;
             try {
@@ -116,7 +157,8 @@ public final class LibriumService {
             device=str(o,"deviceCode",""); code=str(o,"userCode","");
             if(device.isEmpty()||code.isEmpty())throw new IllegalStateException("Сервер не вернул код привязки");
             pollEnd=System.currentTimeMillis()+o.get("expiresIn").getAsLong()*1000;
-            nextPoll=System.currentTimeMillis()+Math.max(8,o.get("interval").getAsLong())*1000;
+            pollInterval=Math.max(MIN_POLL_INTERVAL_MS,o.get("interval").getAsLong()*1_000);
+            nextPoll=System.currentTimeMillis()+pollInterval;
             message="Введите код на сайте и подтвердите привязку";
             openVerificationPage();
         });
@@ -126,22 +168,46 @@ public final class LibriumService {
         try { com.mojang.blaze3d.Blaze3D.openUri(URI.create(target)); }
         catch(Exception e) { message="Откройте "+target+" вручную"; }
     }
-    public void pollNow() { nextPoll=0; }
+    public void pollNow() {
+        if (busy || device.isEmpty()) return;
+        nextPoll = lastPoll == 0 ? 0 : lastPoll + pollInterval;
+        poll();
+    }
     public void cancelLogin() { ++loginGeneration; device=""; code=""; message="Привязка отменена"; }
     public void poll() {
-        if(device.isEmpty()||busy||System.currentTimeMillis()<nextPoll)return;
-        nextPoll=System.currentTimeMillis()+8000;
-        if(System.currentTimeMillis()>pollEnd){device="";code="";message="Код истёк. Запросите новый.";return;}
+        long now = System.currentTimeMillis();
+        if(device.isEmpty()||busy)return;
+        if(now>=pollEnd){device="";code="";message="Код истёк. Запросите новый.";return;}
+        if(now<nextPoll)return;
+        lastPoll = now;
+        nextPoll = now + pollInterval;
+        message="Проверяем подтверждение на сайте…";
         final int generation=loginGeneration;
         final String currentDevice=device;
         submit(()->{
             JsonObject b=new JsonObject();b.addProperty("deviceCode",currentDevice);
-            JsonObject o=post("/mod/auth/token",b,false);
+            JsonObject o;
+            try { o=post("/mod/auth/token",b,false); }
+            catch (RemoteApiException error) {
+                if (generation != loginGeneration) return;
+                if (error.status == 410 || error.code.equals("CONSUMED")) {
+                    device="";code="";message="Код истёк или уже использован. Запросите новый.";
+                    return;
+                }
+                if (error.status == 429) {
+                    nextPoll = System.currentTimeMillis() + 30_000;
+                    lastPoll = nextPoll - pollInterval;
+                    message="Запросов слишком много. Повторим проверку через 30 секунд.";
+                    return;
+                }
+                throw error;
+            }
             if(generation!=loginGeneration)return;
             String status=str(o,"status","");
-            if(status.equals("approved")){tokens(o);device="";code="";nickname=str(request("GET","/mod/auth/me",null,true),"nickname","");message="Аккаунт привязан";LibriumRealtime.INSTANCE.onAuthenticated();}
+            if(status.equals("approved")){tokens(o);device="";code="";LibriumRealtime.INSTANCE.onAuthenticated();readAccount();}
             else if(status.equals("denied")){device="";code="";message="Привязка отклонена на сайте";}
             else if(status.equals("pending")){message="Ожидаем подтверждения на сайте";}
+            else {throw new IllegalStateException("Сервер вернул неизвестный статус привязки");}
         });
     }
     public void logout(){submit(()->{post("/mod/auth/logout",null,true);LibriumRealtime.INSTANCE.onLoggedOut();synchronized(this){refresh="";tokenApi="";access="";accessUntil=0;nickname="";runId="";save();}message="Вы вышли";});}
@@ -161,11 +227,11 @@ public final class LibriumService {
     private void readRun(JsonObject o){applySnapshot(parseRun(o));}
     public void fetch(){
         if(busy){message="Дождитесь завершения запроса";return;}
-        if(nickname.isEmpty()){message="Сначала привяжите аккаунт";return;}
+        if(!hasStoredSession()){message="Сначала привяжите аккаунт";return;}
         message="Проверяем задание...";
         submit(()->{try{applySnapshot(parseRun(request("GET","/mod/runs/current",null,true)));message=runStatus.equals("interrupted")?"Предыдущая попытка прервана. Начните её заново.":runStatus.equals("running")?"Забег можно продолжить": "Задание загружено";}catch(NoActiveRunException noRun){clearRun();message=noRun.getMessage();}});
     }
-    public synchronized boolean hasStoredSession(){return !refresh.isEmpty();}
+    public boolean hasStoredSession(){return !refresh.isEmpty();}
     public synchronized RealtimeCredentials realtimeCredentials() throws Exception { return realtimeCredentials(false); }
     public synchronized RealtimeCredentials realtimeCredentials(boolean forceRefresh) throws Exception {
         if(refresh.isEmpty())throw new RemoteApiException("REAUTH_REQUIRED",401);

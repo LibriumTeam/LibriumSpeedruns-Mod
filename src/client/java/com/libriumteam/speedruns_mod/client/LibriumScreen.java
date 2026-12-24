@@ -25,25 +25,48 @@ public class LibriumScreen extends Screen {
         buttonX=width/2-110;buttonY=height/2-48;
         playerSkin=minecraft.getSkinManager().createLookup(minecraft.getGameProfile(), true);
         account=addRenderableWidget(Button.builder(Component.empty(),b->{
-            if(s.nickname.isEmpty()){minecraft.gui.setScreen(new LinkAccountScreen(this));s.login();}else minecraft.gui.setScreen(new AccountScreen(this));
+            if (!s.nickname.isEmpty()) minecraft.gui.setScreen(new AccountScreen(this));
+            else if (s.hasStoredSession()) s.restoreAccount();
+            else {minecraft.gui.setScreen(new LinkAccountScreen(this));s.login();}
         }).bounds(buttonX,buttonY,220,20).build());
         addRenderableWidget(Button.builder(Component.literal("Открыть сайт Librium"),b->openSite(s.site+"/speedruns/start")).bounds(buttonX,buttonY+24,220,20).build());
-        taskButton=addRenderableWidget(Button.builder(Component.literal("Начать забег"),b->openRun(this)).bounds(buttonX,buttonY+48,220,20).build());
+        taskButton=addRenderableWidget(Button.builder(Component.literal("Ваше задание"),b->openRun(this)).bounds(buttonX,buttonY+48,220,20).build());
         addRenderableWidget(Button.builder(Component.translatable("gui.back"),b->onClose()).bounds(buttonX,buttonY+72,220,20).build());
         reconnect=addRenderableWidget(Button.builder(Component.literal("Подключить этот клиент"),b->{if(LibriumRealtime.INSTANCE.state()==com.libriumteam.speedruns_mod.RealtimeState.SESSION_SUPERSEDED)LibriumRealtime.INSTANCE.resumeAfterSuperseded();else LibriumRealtime.INSTANCE.retry();}).bounds(buttonX,buttonY+96,220,20).build());
         updateAccount();
     }
-    private void updateAccount(){if(account!=null){account.setMessage(Component.literal(s.nickname.isEmpty()?"Привязать аккаунт":s.nickname));account.active=!s.busy;}if(reconnect!=null){var state=LibriumRealtime.INSTANCE.state();boolean superseded=state==com.libriumteam.speedruns_mod.RealtimeState.SESSION_SUPERSEDED;boolean retry=state==com.libriumteam.speedruns_mod.RealtimeState.SYNC_FAILED||state==com.libriumteam.speedruns_mod.RealtimeState.DISCONNECTED;reconnect.visible=superseded||retry;reconnect.active=superseded||retry;reconnect.setMessage(Component.literal(superseded?"Подключить этот клиент":"Повторить"));}}
+    private void updateAccount(){
+        if (account != null) {
+            account.setMessage(Component.literal(!s.nickname.isEmpty() ? s.nickname : s.hasStoredSession() ? "Проверить аккаунт" : "Привязать аккаунт"));
+            account.active = !s.busy;
+        }
+        if (reconnect != null) {
+            var state = LibriumRealtime.INSTANCE.state();
+            boolean available = s.hasStoredSession() && (state.canRetry() || state == com.libriumteam.speedruns_mod.RealtimeState.SESSION_SUPERSEDED);
+            reconnect.visible = available;
+            reconnect.active = available;
+            reconnect.setMessage(Component.literal(state.action()));
+        }
+    }
     @Override public void tick(){super.tick();updateAccount();}
-    public static void openRun(Screen parent){LibriumService s=LibriumService.INSTANCE;if(s.busy){s.message="Дождитесь завершения запроса";return;}if(s.runId.isEmpty()&&s.message.isEmpty())s.fetch();Minecraft.getInstance().gui.setScreen(new RunScreen(parent));}
+    public static void openRun(Screen parent){
+        LibriumService s = LibriumService.INSTANCE;
+        if (s.busy) return;
+        if (!s.running && !s.connecting && !s.startPending) s.fetch();
+        Minecraft.getInstance().gui.setScreen(new RunScreen(parent));
+    }
     public static void connect(Screen parent){LibriumService s=LibriumService.INSTANCE;if(s.runId.isEmpty()||s.address.isEmpty()){s.message="Сначала загрузите задание";return;}s.startFailed=false;s.startPending=false;s.connecting=true;Minecraft mc=Minecraft.getInstance();ServerData data=new ServerData("Librium Speedruns",s.address,ServerData.Type.OTHER);ConnectScreen.startConnecting(parent,mc,ServerAddress.parseString(s.address),data,false,null);}
     @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float delta){
         super.extractRenderState(g,mx,my,delta);
         g.centeredText(font,title,width/2,Math.max(8,buttonY-42),0xffffffff);
         g.centeredText(font,s.nickname.isEmpty()?"Аккаунт не привязан":"Подключённый аккаунт",width/2,Math.max(20,buttonY-27),0xffdddddd);
         var realtimeState=LibriumRealtime.INSTANCE.state();
-        int realtimeColor=realtimeState==com.libriumteam.speedruns_mod.RealtimeState.CONNECTED?0xff66dd88:realtimeState==com.libriumteam.speedruns_mod.RealtimeState.RECONNECTING||realtimeState==com.libriumteam.speedruns_mod.RealtimeState.CONNECTING?0xffffdd66:0xffff8888;
-        g.centeredText(font,LibriumRealtime.INSTANCE.stateMessage(),width/2,Math.max(32,buttonY-12),realtimeColor);
+        int realtimeColor=switch (realtimeState) {
+            case CONNECTED -> 0xff66dd88;
+            case RECONNECTING, CONNECTING, MANUAL_SYNC -> 0xffffdd66;
+            default -> 0xffff8888;
+        };
+        if (s.hasStoredSession()) g.centeredText(font,LibriumRealtime.INSTANCE.stateMessage(),width/2,Math.max(32,buttonY-12),realtimeColor);
         if(s.nickname.isEmpty())drawIcon(g,account,MenuIcons.TRIPWIRE_HOOK);
         else PlayerFaceExtractor.extractRenderState(g,playerSkin.get(),iconX(account),account.getY()+2,16);
         drawIcon(g,taskButton,MenuIcons.BLAZE_POWDER);

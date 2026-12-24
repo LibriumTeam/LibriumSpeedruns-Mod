@@ -10,6 +10,7 @@ public enum RealtimeState {
     DEVICE_REVOKED("Доступ этого устройства отозван", "Авторизоваться"),
     SESSION_SUPERSEDED("Другой Minecraft-клиент использует подключение", "Подключить этот клиент"),
     SYNC_FAILED("Не удалось обновить задание", "Повторить"),
+    MANUAL_SYNC("Автообновление недоступно. Обновите задание вручную.", "Повторить"),
     INCOMPATIBLE_CLIENT("Необходимо обновить мод", "Инструкция по обновлению");
 
     private final String message;
@@ -26,5 +27,17 @@ public enum RealtimeState {
 
     public String action() {
         return action;
+    }
+
+    public static RealtimeState handshakeFallback(int status) {
+        return switch (status) {
+            case 404, 405 -> MANUAL_SYNC;
+            case 426 -> INCOMPATIBLE_CLIENT;
+            default -> null;
+        };
+    }
+
+    public boolean canRetry() {
+        return this == DISCONNECTED || this == SYNC_FAILED || this == MANUAL_SYNC;
     }
 }

@@ -47,5 +47,10 @@ public final class RealtimePolicyTest {
         check(RealtimeProtocol.commandAck("cmd", "rejected", "BAD_STATE").contains("client.command_ack"), "Command acknowledgements must be encodable");
         check(RealtimeState.CONNECTED.message().contains("Подключено"), "States must expose human-readable Russian messages");
         check(RealtimeState.SESSION_SUPERSEDED.action().contains("Подключить"), "Superseded sessions require an explicit action");
+        check(RealtimeState.handshakeFallback(404) == RealtimeState.MANUAL_SYNC, "An older server must allow manual assignment sync");
+        check(RealtimeState.handshakeFallback(405) == RealtimeState.MANUAL_SYNC, "A proxy without upgrade support must allow manual assignment sync");
+        check(RealtimeState.handshakeFallback(426) == RealtimeState.INCOMPATIBLE_CLIENT, "Only an explicit upgrade status can ask for an update");
+        check(RealtimeState.handshakeFallback(503) == null, "A temporary outage must be handled by reconnect policy");
+        check(RealtimeState.MANUAL_SYNC.canRetry(), "Users must be able to retry after realtime is enabled");
     }
 }

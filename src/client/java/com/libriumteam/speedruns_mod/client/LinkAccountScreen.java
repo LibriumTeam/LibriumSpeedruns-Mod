@@ -18,21 +18,33 @@ public class LinkAccountScreen extends Screen {
         open=addRenderableWidget(Button.builder(Component.literal("Открыть страницу привязки"),b->s.openVerificationPage()).bounds(x,y,220,20).build());
         copy=addRenderableWidget(Button.builder(Component.literal("Скопировать код"),b->{minecraft.keyboardHandler.setClipboard(s.code);s.message="Код скопирован";}).bounds(x,y+24,220,20).build());
         retry=addRenderableWidget(Button.builder(Component.literal("Получить новый код"),b->s.login()).bounds(x,y+48,220,20).build());
-        confirmed=addRenderableWidget(Button.builder(Component.literal("Я подтвердил"),b->{s.message="Проверяем подтверждение на сайте...";s.pollNow();minecraft.gui.setScreen(parent);}).bounds(x,y+72,220,20).build());
+        confirmed=addRenderableWidget(Button.builder(Component.literal("Проверить подтверждение"),b->{
+            if (!s.nickname.isEmpty()) minecraft.gui.setScreen(parent);
+            else if (s.hasStoredSession()) s.restoreAccount();
+            else s.pollNow();
+        }).bounds(x,y+72,220,20).build());
         addRenderableWidget(Button.builder(Component.translatable("gui.back"),b->onClose()).bounds(x,y+96,220,20).build());
         updateButtons();
     }
-    private void updateButtons(){if(open==null)return;open.active=!s.code.isEmpty();copy.active=!s.code.isEmpty();retry.active=!s.busy&&s.nickname.isEmpty();confirmed.active=!s.code.isEmpty()||!s.nickname.isEmpty();}
+    private void updateButtons(){
+        if (open == null) return;
+        boolean linked = s.hasStoredSession();
+        open.active = !linked && !s.code.isEmpty();
+        copy.active = open.active;
+        retry.active = !s.busy && !linked;
+        confirmed.active = !s.busy && (linked || !s.code.isEmpty());
+        confirmed.setMessage(Component.literal(!s.nickname.isEmpty() ? "Готово" : linked ? "Проверить аккаунт" : "Проверить подтверждение"));
+    }
     @Override public void tick(){super.tick();updateButtons();}
     @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float delta){
         super.extractRenderState(g,mx,my,delta);
         g.centeredText(font,title,width/2,Math.max(8,y-76),0xffffffff);
-        if(s.nickname.isEmpty()){
+        if(!s.hasStoredSession()){
             g.centeredText(font,"Перейдите на сайт и привяжите аккаунт",width/2,y-58,0xffeeeeee);
             g.centeredText(font,"Введите одноразовый код и подтвердите его:",width/2,y-45,0xffcccccc);
             g.centeredText(font,s.code.isEmpty()?(s.busy?"Получаем код...":"Код не получен"):s.code,width/2,y-27,0xffffdd66);
             g.centeredText(font,s.site+"/speedruns/connect",width/2,y-14,0xffaaaaaa);
-        }else{
+        }else if(!s.nickname.isEmpty()){
             g.centeredText(font,"Аккаунт привязан: "+s.nickname,width/2,y-45,0xff88ff88);
             g.centeredText(font,"Вернитесь в меню Librium",width/2,y-27,0xffeeeeee);
         }
@@ -43,5 +55,5 @@ public class LinkAccountScreen extends Screen {
         g.centeredText(font,Component.literal(s.message),width/2,height-15,0xffdddddd);
     }
     private void drawIcon(GuiGraphicsExtractor g,Button button,Identifier texture){int left=Math.max(button.getX()+3,button.getX()+button.getWidth()/2-font.width(button.getMessage())/2-20);MenuIcons.draw(g,texture,left,button.getY()+2);}
-    @Override public void onClose(){if(s.nickname.isEmpty())s.cancelLogin();minecraft.gui.setScreen(parent);}
+    @Override public void onClose(){if(!s.hasStoredSession())s.cancelLogin();minecraft.gui.setScreen(parent);}
 }
