@@ -1,0 +1,1173 @@
+{
+  "schemaVersion": 1,
+  "projectId": "librium-speedruns",
+  "displayName": "Librium Speedruns",
+  "modLoader": "fabric",
+  "defaultMinecraftVersion": "26.3",
+  "versions": [
+    {
+      "minecraft": "26.3",
+      "java": 25,
+      "loader": "fabric",
+      "projectDirectory": ".",
+      "gradleArgs": [
+        "--no-configuration-cache"
+      ],
+      "timeoutSeconds": 600
+    }
+  ],
+  "tasks": {
+    "quick": [
+      "assemble",
+      "test"
+    ],
+    "standard": [
+      "assemble",
+      "test",
+      "integrationTest",
+      "clientSmokeTest"
+    ],
+    "full": [
+      "assemble",
+      "test",
+      "integrationTest",
+      "clientFullTest",
+      "jacocoTestReport"
+    ]
+  },
+  "artifacts": {
+    "junit": "build/test-results",
+    "reports": "build/reports",
+    "coverage": "build/reports/jacoco",
+    "logs": "build/ci/logs",
+    "screenshots": "build/ci/screenshots",
+    "crashReports": "build/ci/crash-reports",
+    "buildArtifacts": "build/libs"
+  },
+  "graphicsTasks": [
+    "clientSmokeTest",
+    "clientFullTest"
+  ],
+  "timeouts": {
+    "taskSeconds": 600,
+    "probeSeconds": 180
+  },
+  "scenarios": {
+    "API-AUTH": {
+      "name": "Local API pairing contract",
+      "modes": [
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "integrationTest"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "API-ERRORS": {
+      "name": "Local API failure and recovery contract",
+      "modes": [
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "integrationTest"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "API-IDEMPOTENCY": {
+      "name": "Local API retry and idempotency contract",
+      "modes": [
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "integrationTest"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "API-RUNS": {
+      "name": "Local API run lifecycle contract",
+      "modes": [
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "integrationTest"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "AUTH-01": {
+      "name": "AUTH-01 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "AUTH-02": {
+      "name": "AUTH-02 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "AUTH-03": {
+      "name": "AUTH-03 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "AUTH-04": {
+      "name": "AUTH-04 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "AUTH-05": {
+      "name": "AUTH-05 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "AUTH-06": {
+      "name": "AUTH-06 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "AUTH-07": {
+      "name": "AUTH-07 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "AUTH-08": {
+      "name": "AUTH-08 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "AUTH-09": {
+      "name": "AUTH-09 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "AUTH-10": {
+      "name": "AUTH-10 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "AUTH-11": {
+      "name": "AUTH-11 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "AUTH-12": {
+      "name": "AUTH-12 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "AUTH-13": {
+      "name": "AUTH-13 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "AUTH-14": {
+      "name": "AUTH-14 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "CFG-01": {
+      "name": "CFG-01 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "CFG-02": {
+      "name": "CFG-02 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "CFG-03": {
+      "name": "CFG-03 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "CFG-04": {
+      "name": "CFG-04 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "CFG-05": {
+      "name": "CFG-05 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "CFG-06": {
+      "name": "CFG-06 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "CFG-07": {
+      "name": "CFG-07 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "CFG-08": {
+      "name": "CFG-08 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "CFG-09": {
+      "name": "CFG-09 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "CFG-10": {
+      "name": "CFG-10 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "CFG-11": {
+      "name": "CFG-11 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "CFG-12": {
+      "name": "CFG-12 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "CON-01": {
+      "name": "CON-01 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "CON-02": {
+      "name": "CON-02 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "CON-03": {
+      "name": "CON-03 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "CON-04": {
+      "name": "CON-04 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "CON-05": {
+      "name": "CON-05 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "CON-06": {
+      "name": "CON-06 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "CON-07": {
+      "name": "CON-07 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "CON-08": {
+      "name": "CON-08 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "CON-09": {
+      "name": "CON-09 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "ITEM-01": {
+      "name": "ITEM-01 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "ITEM-02": {
+      "name": "ITEM-02 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "ITEM-03": {
+      "name": "ITEM-03 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "ITEM-04": {
+      "name": "ITEM-04 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "ITEM-05": {
+      "name": "ITEM-05 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "ITEM-06": {
+      "name": "ITEM-06 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "ITEM-07": {
+      "name": "ITEM-07 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "ITEM-08": {
+      "name": "ITEM-08 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "ITEM-09": {
+      "name": "ITEM-09 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "ITEM-10": {
+      "name": "ITEM-10 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "ITEM-11": {
+      "name": "ITEM-11 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "ITEM-12": {
+      "name": "ITEM-12 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "RUN-01": {
+      "name": "RUN-01 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "RUN-02": {
+      "name": "RUN-02 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "RUN-03": {
+      "name": "RUN-03 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "RUN-04": {
+      "name": "RUN-04 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "RUN-05": {
+      "name": "RUN-05 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "RUN-06": {
+      "name": "RUN-06 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "RUN-07": {
+      "name": "RUN-07 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "RUN-08": {
+      "name": "RUN-08 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "RUN-09": {
+      "name": "RUN-09 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "RUN-10": {
+      "name": "RUN-10 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "RUN-11": {
+      "name": "RUN-11 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "RUN-12": {
+      "name": "RUN-12 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "RUN-13": {
+      "name": "RUN-13 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "RUN-14": {
+      "name": "RUN-14 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "RUN-15": {
+      "name": "RUN-15 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "RUN-16": {
+      "name": "RUN-16 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "RUN-17": {
+      "name": "RUN-17 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "RUN-18": {
+      "name": "RUN-18 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "TIME-01": {
+      "name": "TIME-01 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "TIME-02": {
+      "name": "TIME-02 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "TIME-03": {
+      "name": "TIME-03 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "TIME-04": {
+      "name": "TIME-04 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "TIME-05": {
+      "name": "TIME-05 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "TIME-06": {
+      "name": "TIME-06 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "TIME-07": {
+      "name": "TIME-07 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "TIME-08": {
+      "name": "TIME-08 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "TIME-09": {
+      "name": "TIME-09 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "TIME-10": {
+      "name": "TIME-10 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "TIME-11": {
+      "name": "TIME-11 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    }
+  }
+}

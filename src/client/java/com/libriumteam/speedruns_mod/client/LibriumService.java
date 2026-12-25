@@ -1,6 +1,13 @@
 package com.libriumteam.speedruns_mod.client;
 
 import com.libriumteam.speedruns_mod.LibriumConfig;
+import com.libriumteam.speedruns_mod.LibriumConfigStore;
+import com.libriumteam.speedruns_mod.IdempotentEventLedger;
+import com.libriumteam.speedruns_mod.LibriumApiClient;
+import com.libriumteam.speedruns_mod.JdkHttpTransport;
+import com.libriumteam.speedruns_mod.RunTimer;
+import com.libriumteam.speedruns_mod.TargetItemTracker;
+import com.libriumteam.speedruns_mod.RunData;
 import com.google.gson.*;
 import net.fabricmc.loader.api.FabricLoader;
 import java.net.URI;
@@ -9,14 +16,23 @@ import java.nio.file.*;
 import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.*;
+import java.util.function.LongConsumer;
 
 /** All network and credential operations are serialized away from the render thread. */
 public final class LibriumService {
+    @FunctionalInterface public interface UriBrowser { void open(URI uri) throws Exception; }
     public static final LibriumService INSTANCE = new LibriumService();
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r,"librium-api"); t.setDaemon(true); return t; });
-    // Local dev proxies such as Next.js drop cleartext h2c upgrade requests without a response.
-    private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(10)).build();
+    private final LibriumApiClient apiClient;
     private final Path file = FabricLoader.getInstance().getConfigDir().resolve("librium-speedruns.json");
+    private final LibriumConfigStore configStore = new LibriumConfigStore(file);
+    private final IdempotentEventLedger eventLedger = new IdempotentEventLedger();
+    // Injected by the composition root; automated client runs replace only this OS side effect.
+    private volatile UriBrowser verificationBrowser = com.mojang.blaze3d.Blaze3D::openUri;
+    private final RunTimer runTimer = new RunTimer();
+    private final TargetItemTracker targetTracker = new TargetItemTracker();
+    private volatile boolean finishQueued;
+    private volatile LongConsumer queuedFinishCallback;
     private String access="", tokenApi="";
     private volatile String refresh="";
     private String resetRunId="", resetRequestId="", resetReason="";
@@ -30,39 +46,21 @@ public final class LibriumService {
     public volatile long elapsedMilliseconds, revision;
     public volatile long startNanos, stoppedNanos;
     public volatile int initialTargetCount;
-    private LibriumService() { load(); if (hasStoredSession()) restoreAccount(); }
+    private LibriumService() {
+        apiClient = new LibriumApiClient(() -> api, () -> access, new JdkHttpTransport(), Duration.ofSeconds(15));
+        load(); if (hasStoredSession()) restoreAccount();
+    }
     private void load() {
-        try {
-            boolean exists = Files.exists(file);
-            String rawSite = LibriumConfig.DEFAULT_SITE, rawApi = LibriumConfig.DEFAULT_API, rawRefresh = "", rawTokenApi = "";
-            if (exists) {
-                JsonObject config = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
-                rawSite = str(config, "site", rawSite);
-                rawApi = str(config, "api", rawApi);
-                rawRefresh = str(config, "refreshToken", "");
-                rawTokenApi = str(config, "tokenApi", "");
-            }
-            LibriumConfig config = new LibriumConfig(rawSite, rawApi, rawRefresh, rawTokenApi);
-            boolean credentialsDropped = !rawRefresh.isEmpty() && config.refreshToken().isEmpty();
-            boolean changed = !exists || !config.site().equals(rawSite) || !config.api().equals(rawApi)
-                    || !config.refreshToken().equals(rawRefresh) || !config.tokenApi().equals(rawTokenApi);
-            site = config.site(); api = config.api(); refresh = config.refreshToken(); tokenApi = config.tokenApi();
-            if (credentialsDropped) message = "Адрес API изменился. Привяжите аккаунт заново.";
-            if (changed) save();
-        } catch (IllegalArgumentException e) {
-            message = "Ошибка настроек: " + e.getMessage();
-        } catch (Exception e) {
-            message = "Ошибка чтения настроек";
+        LibriumConfigStore.LoadResult loaded = configStore.load();
+        LibriumConfig config = loaded.config();
+        site = config.site(); api = config.api(); refresh = config.refreshToken(); tokenApi = config.tokenApi();
+        message = loaded.notice();
+        if (loaded.shouldSave()) {
+            try { save(); } catch (Exception e) { message = "Ошибка сохранения настроек"; }
         }
     }
     private void save() throws Exception {
-        Files.createDirectories(file.getParent());
-        JsonObject o = new JsonObject();
-        o.addProperty("site", site);
-        o.addProperty("api", api);
-        o.addProperty("refreshToken", refresh);
-        if (!tokenApi.isEmpty()) o.addProperty("tokenApi", tokenApi);
-        Files.writeString(file, o.toString());
+        configStore.save(new LibriumConfig(site, api, refresh, tokenApi));
     }
     private static String str(JsonObject o,String key,String fallback) { return o.has(key)&&!o.get(key).isJsonNull()?o.get(key).getAsString():fallback; }
     private JsonObject post(String path,JsonObject body,boolean auth) throws Exception { return request("POST",path,body,auth); }
@@ -79,19 +77,14 @@ public final class LibriumService {
         return requestLocked(method,path,body,false);
     }
     private JsonObject requestLocked(String method,String path,JsonObject body,boolean auth) throws Exception {
-        HttpRequest.Builder b=HttpRequest.newBuilder(URI.create(api+path)).timeout(Duration.ofSeconds(15)).header("Accept","application/json");
-        if(auth)b.header("Authorization","Bearer "+access);
-        if(method.equals("POST")) b.header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofString(body==null?"{}":body.toString())); else b.GET();
-        HttpResponse<String> response=http.send(b.build(),HttpResponse.BodyHandlers.ofString());
-        if(response.statusCode()/100!=2) {
-            String reason=""; try {reason=str(JsonParser.parseString(response.body()).getAsJsonObject(),"code","");} catch(Exception ignored) {}
-            if(reason.equals("NO_ACTIVE_RUN")) throw new NoActiveRunException();
-            if(reason.equals("ALREADY_STARTED")) throw new IllegalStateException("Забег уже начат. Проверьте его на сайте.");
-            throw new RemoteApiException(reason,response.statusCode());
+        try {
+            return apiClient.request(method,path,body,auth);
+        } catch (LibriumApiClient.NoActiveRunException noActive) {
+            throw new NoActiveRunException();
+        } catch (LibriumApiClient.ApiException error) {
+            if (error.code().equals("ALREADY_STARTED")) throw new IllegalStateException("Забег уже начат. Проверьте его на сайте.");
+            throw new RemoteApiException(error.code(),error.status());
         }
-        JsonObject envelope=JsonParser.parseString(response.body()).getAsJsonObject();
-        if(!envelope.has("data")) throw new IllegalStateException("Некорректный ответ сервера");
-        JsonElement data=envelope.get("data");return data.isJsonObject()?data.getAsJsonObject():new JsonObject();
     }
     private synchronized void tokens(JsonObject o) throws Exception {
         String newAccess = str(o,"accessToken",""), newRefresh = str(o,"refreshToken","");
@@ -134,7 +127,13 @@ public final class LibriumService {
                 } else {
                     message=e instanceof NoActiveRunException ? e.getMessage() : e instanceof java.net.ConnectException ? "Нет связи с сервером Librium" : e instanceof HttpTimeoutException ? "Сервер Librium не ответил вовремя. Повторите запрос." : e instanceof java.io.IOException ? "Соединение с сервером Librium прервано. Проверьте адрес API и доступность сервера." : "Ошибка: "+e.getMessage();
                 }
-            } finally { busy=false; }
+            } finally {
+                busy=false;
+                if(finishQueued && running && !runId.isEmpty()){
+                    finishQueued=false;LongConsumer callback=queuedFinishCallback;queuedFinishCallback=null;
+                    event("finish",callback);
+                }else if(!running||runId.isEmpty()){finishQueued=false;queuedFinishCallback=null;}
+            }
         });
     }
     @FunctionalInterface private interface Checked { void run() throws Exception; }
@@ -165,7 +164,7 @@ public final class LibriumService {
     }
     public void openVerificationPage() {
         String target = site + "/speedruns/connect" + (code.matches("[A-F0-9]{8}") ? "?code=" + code : "");
-        try { com.mojang.blaze3d.Blaze3D.openUri(URI.create(target)); }
+        try { verificationBrowser.open(URI.create(target)); }
         catch(Exception e) { message="Откройте "+target+" вручную"; }
     }
     public void pollNow() {
@@ -210,20 +209,17 @@ public final class LibriumService {
             else {throw new IllegalStateException("Сервер вернул неизвестный статус привязки");}
         });
     }
-    public void logout(){submit(()->{post("/mod/auth/logout",null,true);LibriumRealtime.INSTANCE.onLoggedOut();synchronized(this){refresh="";tokenApi="";access="";accessUntil=0;nickname="";runId="";save();}message="Вы вышли";});}
+    public void logout(){submit(()->{post("/mod/auth/logout",null,true);LibriumRealtime.INSTANCE.onLoggedOut();synchronized(this){refresh="";tokenApi="";access="";accessUntil=0;nickname="";runId="";targetTracker.reset();runTimer.reset();save();}message="Вы вышли";});}
     public record RunSnapshot(String runId,String address,String targetId,String targetName,String projectName,String version,String status,long elapsedMilliseconds,long revision){}
     public record RealtimeCredentials(String url,String accessToken,long expiresAt){}
     private RunSnapshot parseRun(JsonObject o){
-        String id=str(o,"runId","");String server=str(o,"address","");String target=str(o,"targetId","");
-        if(id.isEmpty()||server.isEmpty()||target.isEmpty())throw new IllegalStateException("Сервер вернул неполное задание");
-        long elapsed=o.has("elapsedMilliseconds")&&!o.get("elapsedMilliseconds").isJsonNull()?o.get("elapsedMilliseconds").getAsLong():0;
-        long rev=o.has("revision")&&!o.get("revision").isJsonNull()?o.get("revision").getAsLong():0;
-        return new RunSnapshot(id,server,target,str(o,"targetName",target),str(o,"projectName","Сервер Minecraft"),str(o,"minecraftVersion",""),str(o,"status",""),elapsed,rev);
+        RunData run=RunData.parse(o);
+        return new RunSnapshot(run.runId(),run.address(),run.targetId(),run.targetName(),run.projectName(),run.version(),run.status().wire(),run.elapsedMilliseconds(),run.revision());
     }
     private void applySnapshot(RunSnapshot snapshot){
         runId=snapshot.runId();address=snapshot.address();targetId=snapshot.targetId();targetName=snapshot.targetName();projectName=snapshot.projectName();version=snapshot.version();runStatus=snapshot.status();elapsedMilliseconds=snapshot.elapsedMilliseconds();revision=snapshot.revision();
     }
-    private void clearRun(){runId="";address="";targetId="";targetName="";projectName="";version="";runStatus="";elapsedMilliseconds=0;revision=0;running=false;connecting=false;startPending=false;startFailed=false;stoppedNanos=0;}
+    private void clearRun(){runId="";address="";targetId="";targetName="";projectName="";version="";runStatus="";elapsedMilliseconds=0;revision=0;running=false;connecting=false;startPending=false;startFailed=false;stoppedNanos=0;finishQueued=false;queuedFinishCallback=null;targetTracker.reset();runTimer.reset();}
     private void readRun(JsonObject o){applySnapshot(parseRun(o));}
     public void fetch(){
         if(busy){message="Дождитесь завершения запроса";return;}
@@ -231,6 +227,15 @@ public final class LibriumService {
         message="Проверяем задание...";
         submit(()->{try{applySnapshot(parseRun(request("GET","/mod/runs/current",null,true)));message=runStatus.equals("interrupted")?"Предыдущая попытка прервана. Начните её заново.":runStatus.equals("running")?"Забег можно продолжить": "Задание загружено";}catch(NoActiveRunException noRun){clearRun();message=noRun.getMessage();}});
     }
+    public void beginTargetTracking(int initialInventoryCount){
+        initialTargetCount=initialInventoryCount;
+        targetTracker.arm(runId,targetId,initialInventoryCount);
+    }
+    /** Inventory observations are accepted even while another network operation is in flight. */
+    public TargetItemTracker.Observation observeTarget(int targetInventoryCount){
+        return targetTracker.observe(targetId,targetInventoryCount);
+    }
+    public long elapsedNowMilliseconds(){return runTimer.elapsedMillis();}
     public boolean hasStoredSession(){return !refresh.isEmpty();}
     public synchronized RealtimeCredentials realtimeCredentials() throws Exception { return realtimeCredentials(false); }
     public synchronized RealtimeCredentials realtimeCredentials(boolean forceRefresh) throws Exception {
@@ -256,31 +261,46 @@ public final class LibriumService {
     }
 
     private void event(String type, java.util.function.LongConsumer onFinished){
+        long sentAt=System.nanoTime();
+        if(type.equals("finish")){
+            runTimer.finish();stoppedNanos=sentAt;
+            if(busy){finishQueued=true;queuedFinishCallback=onFinished;message="Связь занята. Подтверждаем завершение...";return;}
+        }
         if(busy)return;
-        String id=runId,target=targetId;long sentAt=System.nanoTime();
-        if(type.equals("start")){startNanos=sentAt;stoppedNanos=0;startPending=true;startFailed=false;resetNotice="";message="Подтверждаем запуск забега...";}
-        if(type.equals("finish"))stoppedNanos=sentAt;
+        String id=runId,target=targetId;
+        IdempotentEventLedger.EventType ledgerType=switch(type){
+            case "start" -> IdempotentEventLedger.EventType.START;
+            case "finish" -> IdempotentEventLedger.EventType.FINISH;
+            case "disconnect" -> IdempotentEventLedger.EventType.DISCONNECT;
+            default -> IdempotentEventLedger.EventType.HEARTBEAT;
+        };
+        String eventId=eventLedger.eventId(ledgerType,id);
+        if(type.equals("start")){runTimer.beginPending();startNanos=sentAt;stoppedNanos=0;startPending=true;startFailed=false;resetNotice="";message="Подтверждаем запуск забега...";}
         submit(()->{
             try {
-                JsonObject b=new JsonObject();b.addProperty("eventId",UUID.randomUUID().toString());b.addProperty("type",type);if(type.equals("finish"))b.addProperty("targetId",target);
-                JsonObject result;
-                try {result=post("/mod/runs/"+id+"/events",b,true);}
-                catch(java.io.IOException first){
-                    if(!type.equals("start"))throw first;
-                    Thread.sleep(500);
-                    result=post("/mod/runs/"+id+"/events",b,true);
+                JsonObject b=new JsonObject();b.addProperty("eventId",eventId);b.addProperty("type",type);if(type.equals("finish"))b.addProperty("targetId",target);
+                JsonObject result=null;java.io.IOException lastIo=null;
+                for(int attempt=0;attempt<2;attempt++){
+                    eventLedger.beginEventAttempt(ledgerType,id);
+                    try{result=post("/mod/runs/"+id+"/events",b,true);lastIo=null;break;}
+                    catch(java.io.IOException io){lastIo=io;if(!type.equals("start")&&!type.equals("finish"))throw io;if(attempt==0)Thread.sleep(500);}
                 }
+                if(result==null)throw lastIo;
+                eventLedger.resolveEvent(ledgerType,id);
                 String status=str(result,"status","");
-                if(type.equals("start")){startPending=false;if(status.equals("running")){running=true;runStatus="running";long elapsed=result.has("elapsedMilliseconds")?result.get("elapsedMilliseconds").getAsLong():0;startNanos=System.nanoTime()-elapsed*1_000_000L;message="Забег начался";}else{startFailed=true;message="Забег не запущен: "+status;}}
-                if(type.equals("disconnect")&&status.equals("running")){running=false;runStatus="running";message="Забег на паузе. Вернитесь на сервер, чтобы продолжить.";}
+                if(type.equals("start")){startPending=false;if(status.equals("running")){running=true;runStatus="running";long elapsed=result.has("elapsedMilliseconds")&&!result.get("elapsedMilliseconds").isJsonNull()?result.get("elapsedMilliseconds").getAsLong():0;elapsedMilliseconds=runTimer.confirmStart(elapsed);startNanos=System.nanoTime()-elapsed*1_000_000L;message="Забег начался";}else{startFailed=true;message="Забег не запущен: "+status;}}
+                if(type.equals("disconnect")&&status.equals("running")){runTimer.pause();running=false;runStatus="running";message="Забег на паузе. Вернитесь на сервер, чтобы продолжить.";}
                 else if(!status.equals("running")){running=false;connecting=false;if(!type.equals("start"))runId="";}
                 if(!type.equals("start")&&!type.equals("disconnect"))message="Статус: "+status;
                 if(onFinished != null && status.equals("finished")){
                     long seconds = result.has("seconds") && !result.get("seconds").isJsonNull()
-                            ? result.get("seconds").getAsLong() : (sentAt-startNanos)/1_000_000_000L;
+                            ? result.get("seconds").getAsLong() : runTimer.elapsedMillis()/1000L;
                     onFinished.accept(seconds);
                 }
-            }catch(Exception e){if(type.equals("start")){startPending=false;startFailed=true;}else if(e instanceof RemoteApiException remote && (remote.code.equals("INVALID_RUN_TRANSITION")||remote.code.equals("RUN_NOT_FOUND")||remote.code.equals("RUN_PAUSED"))){running=false;resetNotice="Забег изменён или на паузе. Проверьте задание в меню.";}throw e;}
+            }catch(Exception e){
+                if(e instanceof RemoteApiException)eventLedger.resolveEvent(ledgerType,id);
+                if(type.equals("start")){startPending=false;startFailed=true;}else if(e instanceof RemoteApiException remote && (remote.code.equals("INVALID_RUN_TRANSITION")||remote.code.equals("RUN_NOT_FOUND")||remote.code.equals("RUN_PAUSED"))){running=false;resetNotice="Забег изменён или на паузе. Проверьте задание в меню.";}else if(type.equals("finish")&&e instanceof java.io.IOException&&eventLedger.eventAttempts(ledgerType,id)<4){finishQueued=true;queuedFinishCallback=onFinished;message="Связь потеряна. Повторяем подтверждение финиша…";}throw e;
+            }
         });
     }
     public void reset(String reason){
@@ -295,7 +315,7 @@ public final class LibriumService {
             JsonObject b=new JsonObject();b.addProperty("requestId",requestId);b.addProperty("reason",reason);
             JsonObject result;
             try{result=post("/mod/runs/"+previous+"/reset",b,true);}catch(java.io.IOException first){Thread.sleep(500);result=post("/mod/runs/"+previous+"/reset",b,true);}
-            readRun(result);resetRunId="";resetRequestId="";resetReason="";running=false;connecting=false;startPending=false;startFailed=false;stoppedNanos=0;
+            readRun(result);resetRunId="";resetRequestId="";resetReason="";running=false;connecting=false;startPending=false;startFailed=false;stoppedNanos=0;finishQueued=false;queuedFinishCallback=null;targetTracker.reset();runTimer.reset();
             resetNotice=reason.equals("death")?"Вы погибли: попытка сброшена. Начните задание заново.":"Попытка отменена. Задание можно начать заново.";
             message=resetNotice;
         }catch(Exception e){resetNotice="Не удалось сбросить попытку. Откройте меню задания.";throw e;}finally{resetPending=false;}});

@@ -90,12 +90,12 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
                 var joined=actual==null?null:net.minecraft.client.multiplayer.resolver.ServerAddress.parseString(actual.ip);
                 s.connecting=false;
                 if(joined!=null&&expected.getHost().equalsIgnoreCase(joined.getHost())&&expected.getPort()==joined.getPort()){
-                    s.initialTargetCount=countTarget(client,s.targetId);s.event("start");
+                    s.beginTargetTracking(countTarget(client,s.targetId));s.event("start");
                 }else{s.startFailed=true;s.message="Не удалось проверить адрес сервера";}
             }
             if(restartAfterRespawn&&client.player!=null&&client.level!=null&&client.player.isAlive()&&!(client.gui.screen() instanceof DeathScreen)&&!s.busy&&!s.resetPending){
                 restartAfterRespawn=false;
-                if(s.runStatus.equals("issued")&&!s.runId.isEmpty()){s.initialTargetCount=countTarget(client,s.targetId);s.event("start");}
+                if(s.runStatus.equals("issued")&&!s.runId.isEmpty()){s.beginTargetTracking(countTarget(client,s.targetId));s.event("start");}
             }
             if(s.startFailed&&client.player==null&&!s.connecting)s.startFailed=false;
             if(client.player==null&&!s.running&&!s.resetPending&&!s.connecting)s.resetNotice="";
@@ -110,20 +110,20 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
                     return;
                 }
                 connectionPolicy.shouldPause(true,false,false,System.currentTimeMillis());
-                if(!s.busy){
-                    int count=countTarget(client,s.targetId);
-                    if(count>s.initialTargetCount){
-                        var connection = client.getConnection();
-                        Component item = TargetItem.name(s.targetId, s.targetName);
-                        s.finish(seconds -> client.execute(() -> {
-                            if(client.player != null && client.getConnection() == connection)
-                                showFinish(client, item, seconds);
-                        }));
-                        return;
-                    }
-                    s.initialTargetCount=count;
-                    if(System.currentTimeMillis()-heartbeat>30000){heartbeat=System.currentTimeMillis();s.event("heartbeat");}
+                // Inventory observations never wait for the network lock: a target gained while a
+                // heartbeat/start is in flight is latched and its finish is queued by the service.
+                int count=countTarget(client,s.targetId);
+                var observation=s.observeTarget(count);
+                if(observation.finishRequested()){
+                    var connection = client.getConnection();
+                    Component item = TargetItem.name(s.targetId, s.targetName);
+                    s.finish(seconds -> client.execute(() -> {
+                        if(client.player != null && client.getConnection() == connection)
+                            showFinish(client, item, seconds);
+                    }));
+                    return;
                 }
+                if(!s.busy&&System.currentTimeMillis()-heartbeat>30000){heartbeat=System.currentTimeMillis();s.event("heartbeat");}
             }
         });
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT,Identifier.fromNamespaceAndPath("speedruns-mod","run"),(graphics,tickCounter)->{
@@ -142,7 +142,7 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
             String line;
             if(s.startFailed)line="Не удалось начать забег";
             else if(s.startPending)line="Подтверждаем запуск...";
-            else {long seconds=((s.stoppedNanos==0?System.nanoTime():s.stoppedNanos)-s.startNanos)/1_000_000_000L;line=String.format("Librium Speedruns  %02d:%02d:%02d",seconds/3600,seconds/60%60,seconds%60);}
+            else {line="Librium Speedruns  "+com.libriumteam.speedruns_mod.RunTimer.format(s.elapsedNowMilliseconds());}
             graphics.text(client.font,line,10,9,s.startFailed?0xffff7777:0xffffffff,true);
             var item=TargetItem.resolve(s.targetId);
             graphics.item(new ItemStack(item==Items.AIR?Items.BARRIER:item),10,23);

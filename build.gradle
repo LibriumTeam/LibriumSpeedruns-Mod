@@ -1,9 +1,11 @@
 plugins {
 	id 'net.fabricmc.fabric-loom' version "${loom_version}"
 	id 'maven-publish'
+	id 'jacoco'
 }
 
 repositories {
+    mavenCentral()
     maven {
         url = "https://maven.terraformersmc.com/releases/"
         content { includeGroup "com.terraformersmc" }
@@ -27,6 +29,19 @@ loom {
 	}
 }
 
+// Client GameTests live in their own source set/mod and never enter the release JAR.
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = 'speedruns-mod-gametest'
+		enableGameTests = false
+		enableClientGameTests = true
+		eula = true
+		clearRunDirectory = true
+		username = 'Player0'
+	}
+}
+
 dependencies {
 	// To change the versions see the gradle.properties file
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
@@ -35,40 +50,61 @@ dependencies {
 	// Fabric API. This is technically optional, but you probably want it anyway.
 	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
     compileOnly("com.terraformersmc:modmenu:21.0.3") { transitive = false }
+
+    testImplementation platform('org.junit:junit-bom:5.13.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
-// Small, dependency-free regression checks for multiplayer transitions and client configuration.
+test {
+    useJUnitPlatform {
+        if (providers.gradleProperty('modCiScenario').isPresent()) includeTags providers.gradleProperty('modCiScenario').get()
+    }
+}
+
+// Integration fixtures and tests live outside the production JAR and outside quick unit tests.
 sourceSets {
-	transitionTest {
-		compileClasspath += sourceSets.main.output
-		compileClasspath += sourceSets.main.compileClasspath
-		runtimeClasspath += sourceSets.main.output
-		runtimeClasspath += sourceSets.main.runtimeClasspath
-	}
+    integrationTest {
+        java.srcDir 'src/integrationTest/java'
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
+    }
+    // The real client uses the very same loopback contract fixture as API integration tests.
+    gametest {
+        compileClasspath += sourceSets.integrationTest.output
+        runtimeClasspath += sourceSets.integrationTest.output
+    }
 }
 
-tasks.register('verifyConnectionTransitions', JavaExec) {
-	dependsOn tasks.named('compileTransitionTestJava')
-	classpath = sourceSets.transitionTest.runtimeClasspath
-	mainClass = 'com.libriumteam.speedruns_mod.ConnectionTransitionPolicyTest'
+configurations {
+    integrationTestImplementation.extendsFrom testImplementation
+    integrationTestRuntimeOnly.extendsFrom testRuntimeOnly
 }
 
-tasks.register('verifyLibriumConfig', JavaExec) {
-	dependsOn tasks.named('compileTransitionTestJava')
-	classpath = sourceSets.transitionTest.runtimeClasspath
-	mainClass = 'com.libriumteam.speedruns_mod.LibriumConfigTest'
+tasks.register('integrationTest', Test) {
+    group = 'verification'
+    description = 'Runs the mod API contract tests against an isolated loopback backend.'
+    testClassesDirs = sourceSets.integrationTest.output.classesDirs
+    classpath = sourceSets.integrationTest.runtimeClasspath
+    useJUnitPlatform {
+        if (providers.gradleProperty('modCiScenario').isPresent()) includeTags providers.gradleProperty('modCiScenario').get()
+    }
+    shouldRunAfter test
+    testLogging {
+        events 'started', 'passed', 'failed', 'skipped'
+        exceptionFormat = 'full'
+        showStandardStreams = false
+    }
 }
+tasks.named('compileGametestJava').configure { dependsOn tasks.named('compileIntegrationTestJava') }
 
-tasks.register('verifyRealtimePolicy', JavaExec) {
-	dependsOn tasks.named('compileTransitionTestJava')
-	classpath = sourceSets.transitionTest.runtimeClasspath
-	mainClass = 'com.libriumteam.speedruns_mod.RealtimePolicyTest'
-}
-
-tasks.named('check') {
-	dependsOn tasks.named('verifyConnectionTransitions')
-	dependsOn tasks.named('verifyLibriumConfig')
-	dependsOn tasks.named('verifyRealtimePolicy')
+jacocoTestReport {
+    dependsOn test, integrationTest
+    executionData files("${buildDir}/jacoco/test.exec", "${buildDir}/jacoco/integrationTest.exec")
+    reports {
+        xml.required = true
+        html.required = true
+    }
 }
 
 processResources {
@@ -102,6 +138,75 @@ jar {
 	from("LICENSE") {
 		rename { "${it}_$projectName"}
 	}
+}
+
+// Client suites. Both wrapper tasks start one real Minecraft process; the full suite includes
+// the smoke checks in that same session instead of launching the client twice.
+def requestedGameSuite = gradle.startParameter.taskNames.any { it == 'clientFullTest' || it.endsWith(':clientFullTest') } ? 'full' : 'smoke'
+def gameTestRunDir = layout.buildDirectory.dir('run/clientGameTest')
+def gameApiPort = 48731
+
+tasks.named('runClientGameTest', JavaExec).configure {
+	group = 'verification'
+	description = 'Runs the isolated Fabric client GameTest suite inside real Minecraft.'
+	systemProperty 'speedruns.test.suite', requestedGameSuite
+	systemProperty 'speedruns.test.apiPort', gameApiPort.toString()
+	systemProperty 'speedruns.test.junitDir', layout.buildDirectory.dir('test-results/client' + (requestedGameSuite == 'full' ? 'FullTest' : 'SmokeTest')).get().asFile.absolutePath
+	systemProperty 'speedruns.test.artifactDir', layout.buildDirectory.dir('ci/client-metadata').get().asFile.absolutePath
+	outputs.upToDateWhen { false }
+	doFirst {
+		delete layout.buildDirectory.dir('test-results/client' + (requestedGameSuite == 'full' ? 'FullTest' : 'SmokeTest')).get().asFile
+		delete new File(layout.buildDirectory.dir('ci/client-metadata').get().asFile, "game-checks-${requestedGameSuite}.json")
+		def configDir = gameTestRunDir.get().dir('config').asFile
+		configDir.mkdirs()
+		// The file exists before the production client initializer loads LibriumService.
+		// Every automated run therefore starts with an explicit loopback API and no session.
+		new File(configDir, 'librium-speedruns.json').text = groovy.json.JsonOutput.toJson([
+			site: "http://127.0.0.1:$gameApiPort",
+			api: "http://127.0.0.1:$gameApiPort/speedruns",
+			refreshToken: ""
+		])
+		new File(configDir, 'librium-speedruns-state.json').delete()
+	}
+}
+
+def stageClientResults = tasks.register('stageClientResults') {
+	group = 'verification'
+	description = 'Copies bounded client logs screenshots and crash reports into build/ci.'
+	doLast {
+		def runDir = gameTestRunDir.get().asFile
+		def ci = layout.buildDirectory.dir('ci').get().asFile
+		['logs', 'screenshots', 'crash-reports'].each { name ->
+			def target = new File(ci, name)
+			delete(target)
+			target.mkdirs()
+			def source = new File(runDir, name)
+			if (source.exists()) copy { from source; into target }
+		}
+		def metadata = new File(ci, 'logs/metadata'); metadata.mkdirs()
+		new File(metadata, 'session.json').text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
+			minecraftVersion: project.minecraft_version,
+			suite: requestedGameSuite,
+			javaVersion: System.getProperty('java.version'),
+			runDirectory: 'build/run/clientGameTest',
+			api: "http://127.0.0.1:$gameApiPort/speedruns",
+			productionApiAllowed: false
+		]))
+	}
+}
+
+tasks.register('clientSmokeTest') {
+	group = 'verification'
+	description = 'Runs smoke checks in the real Minecraft 26.3 client.'
+	dependsOn tasks.named('runClientGameTest')
+	finalizedBy stageClientResults
+}
+
+tasks.register('clientFullTest') {
+	group = 'verification'
+	description = 'Runs smoke, end-to-end and visual checks in one real Minecraft 26.3 session.'
+	dependsOn tasks.named('runClientGameTest')
+	finalizedBy stageClientResults
 }
 
 // configure the maven publication
