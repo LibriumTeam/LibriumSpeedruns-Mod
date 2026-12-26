@@ -13,6 +13,7 @@ import com.libriumteam.speedruns_mod.client.LibriumService;
 import com.libriumteam.speedruns_mod.client.LinkAccountScreen;
 import com.libriumteam.speedruns_mod.client.RunScreen;
 import com.libriumteam.speedruns_mod.client.TargetItem;
+import com.libriumteam.speedruns_mod.integration.ClientRuntime;
 import com.libriumteam.speedruns_mod.integration.LocalLibriumBackend;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.NativeImage;
@@ -266,7 +267,7 @@ final class VisualMatrix {
     }
 
     private LocalLibriumBackend.Run issueRun(CardScenario scenario) {
-        return api.issueModRun(new LocalLibriumBackend.Scenario(SERVER_ADDRESS, scenario.targetId(), scenario.targetName(), "Test Survival", "26.3"));
+        return api.issueModRun(new LocalLibriumBackend.Scenario(SERVER_ADDRESS, scenario.targetId(), scenario.targetName(), "Test Survival", ClientRuntime.minecraftVersion()));
     }
 
     private void refreshCardOnOpenRunScreen(CardScenario scenario) {
@@ -786,7 +787,8 @@ final class VisualMatrix {
         JsonObject root = new JsonObject();
         root.addProperty("suite", System.getProperty("speedruns.test.suite", "full"));
         root.addProperty("generatedAt", Instant.now().toString());
-        root.addProperty("minecraftVersion", "26.3");
+        root.addProperty("minecraftVersion", ClientRuntime.minecraftVersion());
+        root.add("runtime", ClientRuntime.snapshot());
         root.addProperty("apiLoopback", api.baseUrl());
         root.addProperty("productionApiUsed", false);
         root.addProperty("backgroundPixelComparisonUsed", false);

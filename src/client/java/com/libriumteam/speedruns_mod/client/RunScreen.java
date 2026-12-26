@@ -1,13 +1,14 @@
 package com.libriumteam.speedruns_mod.client;
 
 import com.libriumteam.speedruns_mod.RunStateOwner;
+import com.libriumteam.speedruns_mod.client.compat.CompatScreen;
+import com.libriumteam.speedruns_mod.client.compat.GuiCompat;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.FaviconTexture;
-import net.minecraft.client.renderer.RenderPipelines;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.ServerStatusPinger;
@@ -22,7 +23,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
 /** A read-only preview of the run created on the Librium website. */
-public class RunScreen extends Screen {
+public class RunScreen extends CompatScreen {
     private final Screen parent;
     private final LibriumService s=LibriumService.INSTANCE;
     private final ServerStatusPinger pinger=new ServerStatusPinger();
@@ -85,8 +86,7 @@ public class RunScreen extends Screen {
     }
     private void clearServer(){server=null;pinger.removeAll();if(icon!=null){icon.close();icon=null;}lastIcon=null;}
     @Override public void removed(){removed=true;clearServer();}
-    @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float delta){
-        super.extractRenderState(g,mx,my,delta);
+    @Override protected void renderScreen(GuiGraphicsExtractor g,int mx,int my,float delta){
         g.centeredText(font,title,width/2,top,0xffffffff);
         var realtime=LibriumRealtime.INSTANCE;
         if(realtime.state()!=com.libriumteam.speedruns_mod.RealtimeState.CONNECTED && s.hasStoredSession()){
@@ -100,7 +100,7 @@ public class RunScreen extends Screen {
         int left=width/2-110,right=left+220;
         g.fill(left,top+18,right,top+70,0xaa171717);
         Identifier image=icon!=null&&lastIcon!=null?icon.textureLocation():Identifier.withDefaultNamespace("textures/misc/unknown_server.png");
-        g.blit(RenderPipelines.GUI_TEXTURED,image,left+4,top+25,0,0,32,32,32,32);
+        GuiCompat.drawTexture(g,image,left+4,top+25,32,32);
         // Match the vanilla server-list entry: name, formatted MOTD, online and ping.
         int statusWidth=server!=null&&server.status!=null?font.width(server.status):0;
         if(server!=null&&server.state()==ServerData.State.INCOMPATIBLE&&server.version!=null)statusWidth=font.width(server.version);
@@ -125,7 +125,7 @@ public class RunScreen extends Screen {
             }
         }
         Identifier signalIcon=Identifier.withDefaultNamespace("server_list/"+signal);
-        g.blitSprite(RenderPipelines.GUI_TEXTURED,signalIcon,right-12,top+22,10,8);
+        GuiCompat.drawSprite(g,signalIcon,right-12,top+22,10,8);
         if(server!=null&&server.playerList!=null&&!server.playerList.isEmpty()&&mx>=right-18-statusWidth&&mx<right-12&&my>=top+22&&my<top+32){
             g.setComponentTooltipForNextFrame(font,server.playerList,mx,my);
         }else if(mx>=right-12&&mx<right-2&&my>=top+22&&my<top+32&&server!=null){

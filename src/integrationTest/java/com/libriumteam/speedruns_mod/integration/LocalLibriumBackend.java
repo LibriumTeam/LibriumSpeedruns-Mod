@@ -41,7 +41,7 @@ import java.util.regex.Pattern;
 public final class LocalLibriumBackend implements AutoCloseable {
     public record RecordedRequest(String method, String path, String query, Map<String, String> headers, String body, int status) {}
     public record Scenario(String address, String targetId, String targetName, String projectName, String version) {
-        public static Scenario diamond() { return new Scenario("127.0.0.1:25575", "minecraft:diamond", "Алмаз", "Test Survival", "26.3"); }
+        public static Scenario diamond(String version) { return new Scenario("127.0.0.1:25575", "minecraft:diamond", "Алмаз", "Test Survival", version); }
     }
     private record Reply(int status, JsonObject body) {}
     private static final class ApiProblem extends RuntimeException {
@@ -91,10 +91,11 @@ public final class LocalLibriumBackend implements AutoCloseable {
     private String seededRefreshToken = "";
     private Path observedConfigPath;
 
-    public LocalLibriumBackend() { this(20, 0); }
-    public LocalLibriumBackend(int maxDevices) { this(maxDevices, 0); }
-    public LocalLibriumBackend(int maxDevices, int requestedPort) {
-        this.maxDevices = maxDevices; this.defaultScenario = Scenario.diamond(); this.configuredPort = requestedPort; start(requestedPort);
+    public LocalLibriumBackend() { this(20, 0, "test-version"); }
+    public LocalLibriumBackend(int maxDevices) { this(maxDevices, 0, "test-version"); }
+    public LocalLibriumBackend(int maxDevices, int requestedPort) { this(maxDevices, requestedPort, "test-version"); }
+    public LocalLibriumBackend(int maxDevices, int requestedPort, String defaultVersion) {
+        this.maxDevices = maxDevices; this.defaultScenario = Scenario.diamond(defaultVersion); this.configuredPort = requestedPort; start(requestedPort);
     }
 
     private void start(int requestedPort) {

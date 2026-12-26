@@ -32,7 +32,7 @@ class RunStateOwnerTest {
     private void advanceMillis(long millis) { nanos.addAndGet(millis * 1_000_000L); }
 
     private static RunData projection(String runId, long revision, RunData.Status status, long elapsedMillis, String pausedAt) {
-        return new RunData(runId, "127.0.0.1:25575", "minecraft:diamond", "Алмаз", "Test Survival", "26.3",
+        return new RunData(runId, "127.0.0.1:25575", "minecraft:diamond", "Алмаз", "Test Survival", "test-version",
                 status, elapsedMillis, revision, pausedAt);
     }
 

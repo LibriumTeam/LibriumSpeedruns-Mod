@@ -12,10 +12,10 @@
   },
   "depends": {
     "fabricloader": ">=0.20.1",
-    "minecraft": "26.3",
+    "minecraft": "${minecraft_version}",
     "java": ">=25",
     "fabric-api": "*",
     "speedruns-mod": "*",
-    "modmenu": ">=21.0.3"
+    "modmenu": ">=${modmenu_version}"
   }
 }

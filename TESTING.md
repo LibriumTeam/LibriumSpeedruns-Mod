@@ -16,13 +16,30 @@
 
 | Режим | Задачи | Что проверяется |
 |---|---|---|
-| Quick | `assemble`, `test` | Сборка JAR и 115 модульных/контрактных JUnit-тестов; клиент не запускается. |
-| Standard | `assemble`, `test`, `integrationTest`, `clientSmokeTest` | Локальный HTTP API, реальный Minecraft 26.3 и обязательный сквозной игровой сценарий. |
+| Quick | `assemble`, `test` | Сборка JAR и 133 модульных/контрактных JUnit-теста; клиент не запускается. |
+| Standard | `assemble`, `test`, `integrationTest`, `clientSmokeTest` | Локальный HTTP API, реальный Minecraft выбранной версии (26.3 или 26.4.1) и обязательный сквозной игровой сценарий. |
 | Full | `assemble`, `test`, `integrationTest`, `clientFullTest`, `clientRestartMenuTest`, `jacocoTestReport` | Standard-проверки в одном клиентском процессе, второй процесс E2E-16/18, воспроизводимая visual matrix и совокупное покрытие. |
 
 `clientFullTest` включает smoke и Standard flow в одну игровую сессию; отдельный клиент для повторения тех же проверок не запускается. Версия может переопределить задачи в `mod-ci.json`.
 
-## Модульные и контрактные тесты — 115
+## Поддержка версий Minecraft
+
+| Minecraft | Loader | Fabric API | Mod Menu (2-й профиль) | Gradle / Loom | Java | Проверки этапа 4 |
+|---|---|---|---|---|---|---|
+| 26.3 | 0.20.1 | 0.166.0+26.3 | 21.0.3 | 9.8.2 / 1.19.7 | 25+ (фактически JDK 26.0.1) | Standard 195/195, 114,32 с; QA Full 215/215 сохранён из этапа 3 |
+| 26.4.1 | 0.20.1 | 0.170.1+26.4.1 | 22.0.0-rc.3 | 9.8.2 / 1.19.7 | 25+ (фактически JDK 26.0.1) | Quick 133/133; Standard 195/195, 117,71 с; предварительный Full 215/215, 223,4 с |
+
+Обе версии собираются из общего проекта: параметры `-Pminecraft_version`, `-Pfabric_api_version` и `-Pmodmenu_version` заданы в `mod-ci.json`. Отличаются только тонкие адаптеры клиентского API в `src/compat/<версия>/java`; общий код, ресурсы и тесты остались общими. `fabric.mod.json` продукта и тестовых модов раскрывает точную версию Minecraft соответствующей сборки. GameTest и второй Mod Menu профиль работают в отдельных версионных каталогах `build/run/<версия>/clientGameTest`, `build/run/<версия>/clientGameTestMenu` и `build/run/<версия>/client-metadata`. Фактические версии Minecraft/Loader/Fabric API/Java записываются клиентом в `runtime-<suite>.json` и `restart-menu-observations.json`, а проверяются в `GAME-02`/`E2E-16`/`E2E-18`. Тестовые фикстуры и `client.hello` берут версию Minecraft из запущенного клиента, а не из захардкоженного значения 26.3.
+
+Артефакты этапа 4 (`-ReportDir C:/Users/Ndendena/Documents/ChatGPT/DEV/speedruns-release-artifacts/04-compatibility`):
+
+- Quick 26.4.1: `20261226T031735897Z-e6c787`, [summary.md](../speedruns-release-artifacts/04-compatibility/librium-speedruns/20261226T031735897Z-e6c787/summary.md).
+- Standard 26.4.1: `20261226T031957615Z-614b54`, [summary.md](../speedruns-release-artifacts/04-compatibility/librium-speedruns/20261226T031957615Z-614b54/summary.md), [runtime-smoke.json](../speedruns-release-artifacts/04-compatibility/librium-speedruns/20261226T031957615Z-614b54/26.4.1/logs/client/metadata/runtime-smoke.json), [latest.log](../speedruns-release-artifacts/04-compatibility/librium-speedruns/20261226T031957615Z-614b54/26.4.1/logs/client/latest.log), [JAR](../speedruns-release-artifacts/04-compatibility/librium-speedruns/20261226T031957615Z-614b54/build-artifacts/26.4.1/speedruns-mod-26.4.1-1.0.2.jar). В JAR точное `"minecraft": "26.4.1"`, тестовых классов и Mod Menu внутри нет.
+- Standard 26.3 (после общих изменений): `20261226T032205163Z-282afc`, [summary.md](../speedruns-release-artifacts/04-compatibility/librium-speedruns/20261226T032205163Z-282afc/summary.md), [JAR](../speedruns-release-artifacts/04-compatibility/librium-speedruns/20261226T032205163Z-282afc/build-artifacts/26.3/speedruns-mod-26.3-1.0.2.jar) с `"minecraft": "26.3"`.
+- Предварительный Full 26.4.1 на рабочей (dirty) ревизии: `20261226T032451217Z-711884`, [summary.md](../speedruns-release-artifacts/04-compatibility/librium-speedruns/20261226T032451217Z-711884/summary.md), 215/215, `clientFullTest` 144,10 с + `clientRestartMenuTest` 37,42 с; [runtime-menu.json](../speedruns-release-artifacts/04-compatibility/librium-speedruns/20261226T032451217Z-711884/26.4.1/logs/client/metadata/runtime-menu.json) подтверждает Mod Menu 22.0.0-rc.3, [visual-matrix.json](../speedruns-release-artifacts/04-compatibility/librium-speedruns/20261226T032451217Z-711884/26.4.1/logs/client/metadata/visual-matrix.json) — 28 ячеек без ошибок. Финальный Full на чистой ревизии по матрице 26.3 + 26.4.1 выполняет этап 5 после ревью и коммита.
+- Первый красный Standard 26.4.1 (`20261226T031759718Z-d7a783`, 158/159): Loom-ран `clientGameTest` ещё использовал общий `build/run/clientGameTest` с сохранённой refresh-конфигурацией прошлого запуска, поэтому кнопка называлась «Проверить аккаунт» вместо «Привязать аккаунт». Исправлено разделением версионных run-каталогов; после этого Standard и Full зелёные.
+
+## Модульные и контрактные тесты — 133
 
 `src/test/java`, JUnit Jupiter 5.13.4. Каждый ID из ТЗ — отдельный JUnit-тест или параметризованный набор с tag для `-Scenario`.
 
@@ -40,7 +57,7 @@
 
 Управляемые компоненты находятся в основном source set и используются клиентом: `LibriumConfigStore` (атомарная запись и миграция), `LibriumApiClient`/`JdkHttpTransport`, `RunTimer`, `TargetItemTracker`, `IdempotentEventLedger`, `RunData`. `LibriumAuthManager` и `SpeedrunRun` — независимые эталонные state machine для проверки контракта; полный переход `LibriumService` на них не выполнялся, чтобы не переписывать рабочий клиент.
 
-## Интеграционные тесты API — 19
+## Интеграционные тесты API — 20
 
 `src/integrationTest/java`, `ApiIntegrationTest` + `LocalLibriumBackend`. Сервер слушает только loopback и хранит состояние: одноразовые коды, ротацию refresh, отзыв, лимит устройств, выданное задание, старт, heartbeat, паузу, продолжение, финиш, error codes и идемпотентные квитанции.
 
@@ -48,9 +65,9 @@
 
 ## Настоящий Minecraft: Fabric Client GameTest
 
-`src/gametest` — отдельный тестовый мод `speedruns-mod-gametest`, загружаемый Loom только в `runClientGameTest`. Используются Fabric Client GameTest 6.0.12 из Fabric API 0.166.0+26.3, Minecraft 26.3, Loader 0.20.1, Java 25+ (фактически JDK 26.0.1).
+`src/gametest` — отдельный тестовый мод `speedruns-mod-gametest`, загружаемый Loom только в `runClientGameTest`. Для 26.3 используются Fabric Client GameTest 6.0.12 из Fabric API 0.166.0+26.3, для 26.4.1 — Fabric Client GameTest 6.1.0 из Fabric API 0.170.1+26.4.1; Loader 0.20.1, Loom 1.19.7, Gradle 9.8.2, Java 25+ (фактически JDK 26.0.1).
 
-До стартовой инициализации продукта Gradle записывает в `build/run/clientGameTest/config/librium-speedruns.json` только `http://127.0.0.1:48731/speedruns` и пустой refresh token. Общего `.minecraft` и production API нет. В Standard тестовый HTTP-стенд остаётся чистым HTTP fallback без WebSocket: после входа realtime-клиент получает отказ upgrade 404, переходит в `MANUAL_SYNC` и не переподключается (`WS-01`), не влияя на REST-сценарий. В Full тот же stateful HTTP-фикстур после Standard flow переносится на случайный loopback-порт, а на порту API поднимается тестовый Netty-фронтенд с `WebSocketServerProtocolHandler`: обычные HTTP-запросы проксируются к фикстуру, `/speedruns/realtime` обслуживает настоящий WebSocket. Это только тестовый код вне релизного JAR.
+До стартовой инициализации продукта Gradle записывает в `build/run/<версия>/clientGameTest/config/librium-speedruns.json` только `http://127.0.0.1:48731/speedruns` и пустой refresh token. Общего `.minecraft` и production API нет. В Standard тестовый HTTP-стенд остаётся чистым HTTP fallback без WebSocket: после входа realtime-клиент получает отказ upgrade 404, переходит в `MANUAL_SYNC` и не переподключается (`WS-01`), не влияя на REST-сценарий. В Full тот же stateful HTTP-фикстур после Standard flow переносится на случайный loopback-порт, а на порту API поднимается тестовый Netty-фронтенд с `WebSocketServerProtocolHandler`: обычные HTTP-запросы проксируются к фикстуру, `/speedruns/realtime` обслуживает настоящий WebSocket. Это только тестовый код вне релизного JAR.
 
 ### Smoke и корректное завершение
 
@@ -67,7 +84,7 @@
 
 Одна реальная сессия выполняет цепочку: вход в раздел без аккаунта; получение кода от локального API; подтверждение на фикстуре и настоящий клик проверки; появление имени пользователя; загрузка карточки задания; запуск временного dedicated server на `127.0.0.1:25575`; реальное подключение штатной кнопкой; подтверждённый старт и HUD; рост монотонного таймера; выдача `minecraft:dirt` командой серверу не завершает забег; выдача `minecraft:diamond` через настоящее игровое состояние вызывает ровно один finish; уведомление «Предмет получен» и отсутствие повторного finish после ожидания.
 
-Проверки таймера и HUD используют реальные тики, но не ждут 30-секундный heartbeat. UI-взаимодействие идёт через Fabric TestInput: GUI-координаты переводятся в физические пиксели, а номер левой кнопки учитывает нумерацию Minecraft 26.3 с единицы. Открытие системного браузера при привязке отключено только в тестовом процессе внедрением no-op в `LibriumService.UriBrowser`; авторизация и UI выполняются штатно.
+Проверки таймера и HUD используют реальные тики, но не ждут 30-секундный heartbeat. UI-взаимодействие идёт через Fabric TestInput: GUI-координаты переводятся в физические пиксели и устанавливаются через `setCursorPos`, а номер левой кнопки учитывает нумерацию поддерживаемых Minecraft 26.3/26.4.1 с единицы. Открытие системного браузера при привязке отключено только в тестовом процессе внедрением no-op в `LibriumService.UriBrowser`; авторизация и UI выполняются штатно.
 
 ### Realtime WebSocket loopback в Full — WS-01…15
 
@@ -126,9 +143,9 @@ JUnit и метаданные Full-прогона: [TEST-client-full.xml](../spe
 
 ### Конфигурационная E2E группа 3Г — E2E-16, E2E-18, E2E-19
 
-Группа проверяет два реальных профиля клиента без подмены рестарта вызовом `restoreAccount` в той же JVM. `E2E-19` выполняется в существующих Standard/Full (`clientSmokeTest`/`clientFullTest`) без Mod Menu; `E2E-16` и `E2E-18` — во втором изолированном Java/Minecraft процессе `clientRestartMenuTest` с run-директорией `build/run/clientGameTestMenu` и тестовой runtime-зависимостью Mod Menu 21.0.3 только там. Релизный JAR не содержит классов Mod Menu, тестовых source set и fixture-классов.
+Группа проверяет два реальных профиля клиента без подмены рестарта вызовом `restoreAccount` в той же JVM. `E2E-19` выполняется в существующих Standard/Full (`clientSmokeTest`/`clientFullTest`) без Mod Menu; `E2E-16` и `E2E-18` — во втором изолированном Java/Minecraft процессе `clientRestartMenuTest` с версионной run-директорией `build/run/<версия>/clientGameTestMenu` и тестовой runtime-зависимостью Mod Menu только там: 21.0.3 для 26.3, 22.0.0-rc.3 для 26.4.1. Релизный JAR не содержит классов Mod Menu, тестовых source set и fixture-классов.
 
-Первый процесс в `E2E-16-PREP` выполняет настоящую UI-привязку тестового аккаунта и сохраняет изолированный refresh-only файл `librium-speedruns.json` (только `site`, `api`, `refreshToken`, `tokenApi`; без access token) в `build/run/clientGameTest/config`, затем штатно завершается. Второй процесс получает ту же тестовую конфигурацию; test-only pre-launch `SeededLoopbackFixture` поднимает loopback-двойник с тем же фикстурным refresh и отдаёт машинный аудит без значений токенов. Проверяются ровно один `POST /mod/auth/refresh` и один `GET /mod/auth/me`, ротация refresh с сохранением, ник `TestRunner`, отсутствие новых `device`/`token` запросов и отображение привязанного аккаунта. `E2E-18` открывает настоящий Mod Menu → `ModsScreen` → запись Librium Speedruns → Configure → `LibriumScreen` через штатный entrypoint `LibriumModMenu`; `E2E-19` явно проверяет `!isModLoaded("modmenu")` и доступность Librium через титульный экран.
+Первый процесс в `E2E-16-PREP` выполняет настоящую UI-привязку тестового аккаунта и сохраняет изолированный refresh-only файл `librium-speedruns.json` (только `site`, `api`, `refreshToken`, `tokenApi`; без access token) в `build/run/<версия>/clientGameTest/config`, затем штатно завершается. Второй процесс получает ту же тестовую конфигурацию; test-only pre-launch `SeededLoopbackFixture` поднимает loopback-двойник с тем же фикстурным refresh и отдаёт машинный аудит без значений токенов. Проверяются ровно один `POST /mod/auth/refresh` и один `GET /mod/auth/me`, ротация refresh с сохранением, ник `TestRunner`, отсутствие новых `device`/`token` запросов и отображение привязанного аккаунта. `E2E-18` открывает настоящий Mod Menu → `ModsScreen` → запись Librium Speedruns → Configure → `LibriumScreen` через штатный entrypoint `LibriumModMenu`; `E2E-19` явно проверяет `!isModLoaded("modmenu")` и доступность Librium через титульный экран.
 
 Первичные отчёты: [Standard summary](../speedruns-release-artifacts/03-restart-menu/librium-speedruns/20261226T024334583Z-e20829/summary.md) (195/195, 113,25 с), [Full summary](../speedruns-release-artifacts/03-restart-menu/librium-speedruns/20261226T024530718Z-469aaa/summary.md) (214/214, 179,6 с, `clientFullTest` 104,47 с + `clientRestartMenuTest` 35,76 с). CSV: [menu-e2e.csv](../speedruns-release-artifacts/03-restart-menu/menu-e2e.csv).
 
@@ -172,6 +189,8 @@ JUnit, метаданные и логи Full: [TEST-client-full.xml](../speedrun
 - `finish` при неопределённом сетевом исходе мог при повторном тике получить новый UUID. `IdempotentEventLedger` сохраняет `eventId`/reset `requestId` до подтверждённого ответа; немедленный транспортный повтор использует тот же ID. Стабильный ID и повтор после потерянного ответа проверены на реальном HTTP-соединении.
 - Realtime-парсер был терпимее backend: принимал лишние поля, нестрогие UUID/время и превышение байтового лимита. `RealtimeProtocol` проверяет точный конверт, UTF-8 размер 8 KiB, UUID, timestamp, integer version и допустимые client hello/ACK.
 - В 26.3 кнопки мыши нумеруются с 1, а не с 0; это выявлено и учтено в реальном GameTest.
+- В 26.4.1 изменились клиентские сигнатуры `Screen.extractRenderState`, событий `ScreenEvents.AfterExtract`/`HudElement`, `GuiGraphicsExtractor.blit/blitSprite` (`GuiPipeline`), доступ к `AbstractWidget.visible`, конструкторы UI-звука и `MouseHandler`; добавлены тонкие адаптеры `src/compat/26.4.1` и `src/compat/26.3` без дублирования логики. `TestInput.setCursorPos` используется для физических координат в обеих версиях.
+- Первый Standard 26.4.1 (`20261226T031759718Z-d7a783`, 158/159) выявил, что Loom-ран `clientGameTest` ещё писал в общий `build/run/clientGameTest` и подхватил сохранённую refresh-сессию прошлого прогона. Run- и metadata-каталоги обоих клиентских профилей разделены по версии; повторные Standard 26.4.1/26.3 и предварительный Full 26.4.1 зелёные.
 - `LibriumScreen.connect` при нажатии «Начать и подключиться» из мира не закрывал текущее соединение перед `ConnectScreen.startConnecting`. После отмены попытки на сервере с `max-players=1` это давало `The server is full!`. Теперь на уже открытом назначенном сервере новая попытка стартует без переподключения, а для другого сервера ванильный `ConnectScreen.startConnecting` сам вызывает `Minecraft.disconnectWithProgressScreen` (лишний ручной `mc.level.disconnect` удалён).
 - В раннем HUD E2E-06 при 854×480 строка `Ошибка: Сервер ответил: HTTP 409` обрезалась до `HTTP`. Минимальный фикс удаляет только транспортную фразу `Сервер ответил: ` внутри существующего HUD-слота 155 px: отображается `Ошибка: HTTP 409`, ширина UI не увеличена. Red PNG до фикса сохранён в `03-visual/red/hud-e2e-06-start-rejected-before-fix.png`, зелёный PNG после фикса — `screenshots/0030_e2e-06-start-rejected.png`.
 
@@ -198,18 +217,19 @@ JUnit, метаданные и логи Full: [TEST-client-full.xml](../speedrun
 
 ## Добавление версии Minecraft
 
-1. Создайте совместимую сборку мода и отдельные игровые адаптеры в её модуле.
-2. Проверьте фактические Fabric Loader/API/Loom/Java и наличие совместимого Client GameTest.
-3. Добавьте объект версии в `mod-ci.json`: `minecraft`, `java`, `loader`, `projectDirectory`, `gradleArgs`, `tasks`, `timeoutSeconds`.
-4. Опишите создание собственных миров, логов, скриншотов и JUnit. Версия не считается поддерживаемой только по записи в JSON.
-5. Выполните Standard для версии, затем Full по всей матрице; проверьте итоги всех версий и отсутствие оставшихся процессов.
+1. Предпочитайте общий код и параметры версии; тонкие различия клиентского API размещайте в `src/compat/<версия>/java` и не дублируйте UI/логику без необходимости.
+2. Проверьте фактические Fabric Loader/API/Loom/Java и наличие совместимого Client GameTest; раскрывайте точную версию Minecraft в `fabric.mod.json` продукта и тестовых модов.
+3. Добавьте объект версии в `mod-ci.json`: `minecraft`, `java`, `loader`, `projectDirectory`, `gradleArgs` (например `-Pminecraft_version`, `-Pfabric_api_version`, `-Pmodmenu_version`), `tasks`, `timeoutSeconds`; добавьте версию в `versions` нужных сценариев.
+4. Опишите создание собственных версионных миров, логов, скриншотов и JUnit. Версия не считается поддерживаемой только по записи в JSON.
+5. Выполните Quick и Standard для версии; при общих изменениях — Standard для ранее поддерживаемой версии. Финальный Full по всей матрице запускайте на чистой ревизии после ревью и коммита; проверьте итоги всех версий и отсутствие оставшихся процессов.
 
 ## Ограничения среды
 
-- Fabric Client GameTest 6.0.12 experimental: в 26.3 стартовый overlay задерживает ввод, а физические координаты мыши отличаются от GUI. Оба факта учтены в тестовом коде.
+- Fabric Client GameTest 6.0.12 (26.3) / 6.1.0 (26.4.1) experimental: стартовый overlay задерживает ввод, а физические координаты мыши отличаются от GUI. Оба факта учтены в тестовом коде.
 - В логах настоящего клиента есть несвязанные с модом сообщения: отсутствие PerfLib/OSHI, ошибка анонимного Realms JWT FabricMC и предупреждение Loom об Anisotropic Filtering 0. Это не ошибки Librium Speedruns; тест не скрывает их и не считает любую строку ERROR автоматическим провалом мода.
 - Проверка выполнена на Windows 10 с видимым OpenGL-окном NVIDIA; отдельная виртуальная графика не создавалась.
 - Инструментальное покрытие клиентского процесса не объединено с JaCoCo ядра.
 - Группа 3В проверена только на изолированном loopback API и временном dedicated server с виртуальным `Player0`; production API, реальные аккаунты/credentials и реальный портал не использовались. E2E-16/18/19 и visual matrix используют тот же изолированный контур, но не входят в dedicated-server сценарии 3В.
 - Группа 3Г и visual matrix используют только изолированные loopback-фикстуры, временные run-директории и тестовый аккаунт `TestRunner`; production API/credentials/.minecraft не читались. Тестовые токены не попадают в отчёты, JUnit, PNG и метаданные (только булевы/счётчики); временный refresh-only config остаётся в изолированных run-директориях. Второй процесс и Mod Menu runtime dependency включены только в `clientRestartMenuTest` (Full). `stopSeededLoopbackFixture` завершает только `Process`, сохранённый текущей Gradle-инвокацией, и не использует сохранённый PID-файл после прерванного прогона.
 - Visual matrix проверяет реальные framebuffer/GUI-метрики и PNG внутри Fabric Client GameTest; Fabric-миксин виртуализирует размер окна (`Window.setWindowed` → `fabric_resize`), поэтому физическое изменение размера OS-окна и DPI-монитора не утверждается. 1920×1080 в этом прогоне достигнут и не был `UNREACHABLE`.
+- Этап 4 проверил 26.4.1 в Quick/Standard и предварительным Full на рабочей (dirty) ревизии; 26.3 — Standard после общих изменений, прежний QA Full 215/215 сохранён в архиве этапа 3. Финальный Full на чистой ревизии по матрице 26.3 + 26.4.1 остаётся этапом 5 после ревью и коммита. Production API, реальные credentials и реальный `.minecraft` не читались; Mod Menu 22.0.0-rc.3 проверен только в изолированном втором профиле.

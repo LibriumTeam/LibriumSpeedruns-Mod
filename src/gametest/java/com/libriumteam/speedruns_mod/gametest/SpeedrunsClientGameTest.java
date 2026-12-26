@@ -10,6 +10,8 @@ import com.libriumteam.speedruns_mod.client.LibriumService;
 import com.libriumteam.speedruns_mod.client.LibriumScreen;
 import com.libriumteam.speedruns_mod.client.LinkAccountScreen;
 import com.libriumteam.speedruns_mod.client.RunScreen;
+import com.libriumteam.speedruns_mod.client.compat.WidgetCompat;
+import com.libriumteam.speedruns_mod.integration.ClientRuntime;
 import com.libriumteam.speedruns_mod.integration.LocalLibriumBackend;
 import com.libriumteam.speedruns_mod.integration.LocalRealtimeServer;
 import com.mojang.blaze3d.platform.InputConstants;
@@ -55,6 +57,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
         boolean full = "full".equals(suite);
         GameEvidence evidence = new GameEvidence(suite);
         try {
+            ClientRuntime.writeArtifact(suite, Path.of(System.getProperty("speedruns.test.artifactDir", "build/ci/client-metadata")));
             smoke(context, evidence);
             runStandardFlow(context, evidence, full);
             if (full) {
@@ -82,6 +85,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
             require(FabricLoader.getInstance().isModLoaded("speedruns-mod"), "speedruns-mod is not loaded");
             String version = FabricLoader.getInstance().getModContainer("speedruns-mod").orElseThrow().getMetadata().getVersion().getFriendlyString();
             require(version.equals("1.0.2"), "unexpected mod version " + version);
+            ClientRuntime.requireExpectedRuntime(false);
         });
         evidence.check("GAME-03", "Mod initializers completed without aborting client startup", () -> {
             require(FabricLoader.getInstance().isModLoaded("fabric-client-gametest-api-v1"), "Fabric GameTest did not initialize");
@@ -130,7 +134,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
         LocalLibriumBackend backend = null;
         java.util.concurrent.atomic.AtomicReference<TestDedicatedServerContext> serverRef = new java.util.concurrent.atomic.AtomicReference<>();
         try {
-            backend = new LocalLibriumBackend(20, port);
+            backend = new LocalLibriumBackend(20, port, ClientRuntime.minecraftVersion());
             final LocalLibriumBackend api = backend;
             LibriumService service = LibriumService.INSTANCE;
             var browserField = LibriumService.class.getDeclaredField("verificationBrowser");
@@ -269,7 +273,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
             // (light near-neutral pixels for the slab, saturated teal for the diamond, red for the
             // barrier fallback), so an empty region or a wrong non-red icon cannot pass.
             evidence.check("TARGET-ICON-DIORITE-SLAB", "Assignment card renders minecraft:diorite_slab model before world entry", () -> {
-                api.issueModRun(new LocalLibriumBackend.Scenario("127.0.0.1:25575", "minecraft:diorite_slab", "Плита из диорита", "Test Survival", "26.3"));
+                api.issueModRun(new LocalLibriumBackend.Scenario("127.0.0.1:25575", "minecraft:diorite_slab", "Плита из диорита", "Test Survival", ClientRuntime.minecraftVersion()));
                 clickLabel(context, "Ваше задание");
                 context.waitForScreen(RunScreen.class);
                 context.waitFor(client -> "minecraft:diorite_slab".equals(service.targetId()) && !service.busy, 400);
@@ -278,7 +282,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
                 require(pixels.lightNeutral() >= ICON_PIXEL_THRESHOLD, "minecraft:diorite_slab rendered no light near-neutral pixels (barrier/empty/wrong icon): " + pixels);
             });
             evidence.check("TARGET-ICON-UNKNOWN", "Assignment card keeps the barrier fallback for an unknown item id", () -> {
-                api.issueModRun(new LocalLibriumBackend.Scenario("127.0.0.1:25575", "minecraft:definitely_not_a_real_item", "", "Test Survival", "26.3"));
+                api.issueModRun(new LocalLibriumBackend.Scenario("127.0.0.1:25575", "minecraft:definitely_not_a_real_item", "", "Test Survival", ClientRuntime.minecraftVersion()));
                 clickLabel(context, "Обновить задание");
                 context.waitFor(client -> "minecraft:definitely_not_a_real_item".equals(service.targetId()) && !service.busy, 400);
                 context.waitTicks(5);
@@ -286,7 +290,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
                 require(pixels.red() >= ICON_PIXEL_THRESHOLD, "unknown id rendered no red barrier pixels: " + pixels);
             });
             evidence.check("TARGET-ICON-DIAMOND", "Assignment card renders minecraft:diamond model (control)", () -> {
-                api.issueModRun(LocalLibriumBackend.Scenario.diamond());
+                api.issueModRun(LocalLibriumBackend.Scenario.diamond(ClientRuntime.minecraftVersion()));
                 clickLabel(context, "Обновить задание");
                 context.waitFor(client -> "minecraft:diamond".equals(service.targetId()) && !service.busy, 400);
                 context.waitTicks(5);
@@ -447,7 +451,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
 
             evidence.check("E2E-04", "Connection to closed loopback port reports failure and allows retry without start", () -> {
                 String address = "127.0.0.1:" + closedLoopbackPort();
-                LocalLibriumBackend.Run closedRun = api.issueModRun(new LocalLibriumBackend.Scenario(address, "minecraft:diamond", "Алмаз", "Closed port server", "26.3"));
+                LocalLibriumBackend.Run closedRun = api.issueModRun(new LocalLibriumBackend.Scenario(address, "minecraft:diamond", "Алмаз", "Closed port server", ClientRuntime.minecraftVersion()));
                 clickLabel(context, "Ваше задание");
                 context.waitForScreen(RunScreen.class);
                 context.waitFor(client -> closedRun.id.equals(service.runId()) && !service.busy, 400);
@@ -481,7 +485,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
 
             evidence.check("E2E-05", "Cancel click in ConnectScreen before joining sends no start", () -> {
                 try (HangingLoopbackListener listener = new HangingLoopbackListener()) {
-                    LocalLibriumBackend.Run pendingRun = api.issueModRun(new LocalLibriumBackend.Scenario("127.0.0.1:" + listener.port(), "minecraft:diamond", "Алмаз", "Hanging loopback", "26.3"));
+                    LocalLibriumBackend.Run pendingRun = api.issueModRun(new LocalLibriumBackend.Scenario("127.0.0.1:" + listener.port(), "minecraft:diamond", "Алмаз", "Hanging loopback", ClientRuntime.minecraftVersion()));
                     clickLabel(context, "Ваше задание");
                     context.waitForScreen(RunScreen.class);
                     context.waitFor(client -> pendingRun.id.equals(service.runId()) && !service.busy, 400);
@@ -506,7 +510,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
 
             evidence.check("E2E-06", "Rejected start keeps timer frozen and reports HUD error, then standard retry starts", () -> {
                 final int e2eServerPort = 25576;
-                LocalLibriumBackend.Run retryRun = api.issueModRun(new LocalLibriumBackend.Scenario("127.0.0.1:" + e2eServerPort, "minecraft:emerald", "Изумруд", "Test Survival E2E-06", "26.3"));
+                LocalLibriumBackend.Run retryRun = api.issueModRun(new LocalLibriumBackend.Scenario("127.0.0.1:" + e2eServerPort, "minecraft:emerald", "Изумруд", "Test Survival E2E-06", ClientRuntime.minecraftVersion()));
                 clickLabel(context, "Ваше задание");
                 context.waitForScreen(RunScreen.class);
                 context.waitFor(client -> retryRun.id.equals(service.runId()) && !service.busy, 400);
@@ -893,7 +897,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
                 require("client.hello".equals(envelope.get("type").getAsString()), "expected client.hello");
                 JsonObject data = hello.data();
                 require(data.keySet().equals(Set.of("minecraftVersion", "modVersion", "deviceName")), "client.hello data keys: " + data.keySet());
-                require("26.3".equals(data.get("minecraftVersion").getAsString()), "client.hello minecraftVersion: " + data.get("minecraftVersion"));
+                require(ClientRuntime.minecraftVersion().equals(data.get("minecraftVersion").getAsString()), "client.hello minecraftVersion: " + data.get("minecraftVersion"));
                 require("1.0.2".equals(data.get("modVersion").getAsString()), "client.hello modVersion: " + data.get("modVersion"));
                 String deviceName = data.get("deviceName").getAsString();
                 require(!deviceName.isBlank() && deviceName.length() <= 64, "client.hello deviceName invalid");
@@ -903,7 +907,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
             });
 
             evidence.check("WS-03", "connection.ready triggers REST sync and loads the current assignment", () -> {
-                final LocalLibriumBackend.Run readyRun = api.issueModRun(new LocalLibriumBackend.Scenario("127.0.0.1:25575", "minecraft:emerald", "Изумруд", "Test Survival", "26.3"));
+                final LocalLibriumBackend.Run readyRun = api.issueModRun(new LocalLibriumBackend.Scenario("127.0.0.1:25575", "minecraft:emerald", "Изумруд", "Test Survival", ClientRuntime.minecraftVersion()));
                 int getBefore = api.requests("/mod/runs/current").size();
                 server.sendEvent("connection.ready", new JsonObject());
                 context.waitFor(client -> clientRealtime.state() == RealtimeState.CONNECTED && readyRun.id.equals(service.runId()) && "minecraft:emerald".equals(service.targetId()), 300);
@@ -915,7 +919,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
             });
 
             evidence.check("WS-04", "run.changed refreshes assignment through REST", () -> {
-                final LocalLibriumBackend.Run changedRun = api.issueModRun(new LocalLibriumBackend.Scenario("127.0.0.1:25575", "minecraft:diamond", "Алмаз", "Test Survival", "26.3"));
+                final LocalLibriumBackend.Run changedRun = api.issueModRun(new LocalLibriumBackend.Scenario("127.0.0.1:25575", "minecraft:diamond", "Алмаз", "Test Survival", ClientRuntime.minecraftVersion()));
                 int getBefore = api.requests("/mod/runs/current").size();
                 JsonObject data = new JsonObject();
                 data.addProperty("runId", changedRun.id);
@@ -941,7 +945,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
             });
 
             evidence.check("WS-06", "client.open_run refreshes REST, opens RunScreen and ACKs opened", () -> {
-                final LocalLibriumBackend.Run openRun = api.issueModRun(new LocalLibriumBackend.Scenario("127.0.0.1:25575", "minecraft:emerald", "Изумруд", "Test Survival", "26.3"));
+                final LocalLibriumBackend.Run openRun = api.issueModRun(new LocalLibriumBackend.Scenario("127.0.0.1:25575", "minecraft:emerald", "Изумруд", "Test Survival", ClientRuntime.minecraftVersion()));
                 final String commandId = UUID.randomUUID().toString();
                 JsonObject data = new JsonObject();
                 data.addProperty("commandId", commandId);
@@ -984,7 +988,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
             });
 
             evidence.check("WS-08", "Abrupt disconnect reconnects, sends client.hello again and syncs the current run via REST", () -> {
-                final LocalLibriumBackend.Run reconnectedRun = api.issueModRun(new LocalLibriumBackend.Scenario("127.0.0.1:25575", "minecraft:diamond", "Алмаз", "Test Survival", "26.3"));
+                final LocalLibriumBackend.Run reconnectedRun = api.issueModRun(new LocalLibriumBackend.Scenario("127.0.0.1:25575", "minecraft:diamond", "Алмаз", "Test Survival", ClientRuntime.minecraftVersion()));
                 int getBefore = api.requests("/mod/runs/current").size();
                 int connectionsBefore = server.connectionCount();
                 int attemptsBefore = server.upgradeAttempts();
@@ -1193,8 +1197,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
     static void click(ClientGameTestContext context, ButtonInfo button) {
         double targetX = (button.x + button.width / 2.0) * button.scaleX;
         double targetY = (button.y + button.height / 2.0) * button.scaleY;
-        double[] cursor = context.computeOnClient(client -> new double[] {client.mouseHandler.xpos(), client.mouseHandler.ypos()});
-        context.getInput().moveCursor(targetX - cursor[0], targetY - cursor[1]);
+        context.getInput().setCursorPos(targetX, targetY);
         context.waitTick();
         context.getInput().pressMouse(InputConstants.MOUSE_BUTTON_LEFT);
     }
@@ -1205,7 +1208,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
             if (widget instanceof Button button && button.getMessage().getString().equals(label)) {
                 double scaleX = (double) client.getWindow().getScreenWidth() / client.getWindow().getGuiScaledWidth();
                 double scaleY = (double) client.getWindow().getScreenHeight() / client.getWindow().getGuiScaledHeight();
-                return new ButtonInfo(button.getX(), button.getY(), button.getWidth(), button.getHeight(), button.visible, button.active, scaleX, scaleY);
+                return new ButtonInfo(button.getX(), button.getY(), button.getWidth(), button.getHeight(), WidgetCompat.isVisible(button), button.active, scaleX, scaleY);
             }
         }
         return null;

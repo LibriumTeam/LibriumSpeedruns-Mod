@@ -19,7 +19,6 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
-import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvents;
@@ -398,7 +397,7 @@ public final class LibriumRealtime {
     }
 
     private void playNoticeSound(Minecraft client) {
-        client.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_PLING, 0.65F));
+        UiSound.play(client.getSoundManager(), SoundEvents.NOTE_BLOCK_PLING.value(), 0.65F);
     }
 
     private void handleSocketClosed(long socketGeneration, int statusCode, String reason) {

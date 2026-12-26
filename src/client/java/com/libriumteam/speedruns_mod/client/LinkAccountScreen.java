@@ -1,5 +1,6 @@
 package com.libriumteam.speedruns_mod.client;
 
+import com.libriumteam.speedruns_mod.client.compat.CompatScreen;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
@@ -7,7 +8,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 
 /** The one-time user code is displayed locally and must be confirmed on the website. */
-public class LinkAccountScreen extends Screen {
+public class LinkAccountScreen extends CompatScreen {
     private final Screen parent;
     private final LibriumService s=LibriumService.INSTANCE;
     private Button open, copy, retry, confirmed;
@@ -36,8 +37,7 @@ public class LinkAccountScreen extends Screen {
         confirmed.setMessage(Component.literal(!s.nickname.isEmpty() ? "Готово" : linked ? "Проверить аккаунт" : "Проверить подтверждение"));
     }
     @Override public void tick(){super.tick();updateButtons();}
-    @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float delta){
-        super.extractRenderState(g,mx,my,delta);
+    @Override protected void renderScreen(GuiGraphicsExtractor g,int mx,int my,float delta){
         g.centeredText(font,title,width/2,Math.max(8,y-76),0xffffffff);
         if(!s.hasStoredSession()){
             g.centeredText(font,"Перейдите на сайт и привяжите аккаунт",width/2,y-58,0xffeeeeee);

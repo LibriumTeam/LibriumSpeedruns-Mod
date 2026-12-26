@@ -3,14 +3,14 @@ package com.libriumteam.speedruns_mod.client;
 import net.fabricmc.api.ClientModInitializer;
 import com.libriumteam.speedruns_mod.ConnectionTransitionPolicy;
 import com.libriumteam.speedruns_mod.RunStateOwner;
+import com.libriumteam.speedruns_mod.client.compat.ClientEventsCompat;
+import com.libriumteam.speedruns_mod.client.compat.WidgetCompat;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
@@ -46,10 +46,10 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
                             .bounds(multiplayer.getX(), multiplayer.getY()+24, multiplayer.getWidth(), 20).build();
                     buttons.add(speedruns);
 
-                    ScreenEvents.afterExtract(screen).register((ignored, graphics, mouseX, mouseY, delta) -> {
-                        if (speedruns.visible && speedruns.getWidth() >= client.font.width(speedruns.getMessage()) + 44)
+                    ClientEventsCompat.onAfterExtract(screen, (ignored, graphics, mouseX, mouseY, delta) -> {
+                        if (WidgetCompat.isVisible(speedruns) && speedruns.getWidth() >= client.font.width(speedruns.getMessage()) + 44)
                             MenuIcons.draw(graphics, MenuIcons.BLAZE_POWDER, speedruns.getX()+5, speedruns.getY()+2);
-                        if (LibriumRealtime.INSTANCE.hasUnread() && speedruns.visible) {
+                        if (LibriumRealtime.INSTANCE.hasUnread() && WidgetCompat.isVisible(speedruns)) {
                             int dotX = speedruns.getX() + speedruns.getWidth() - 10;
                             int dotY = speedruns.getY() + 7;
                             graphics.fill(dotX - 1, dotY - 1, dotX + 4, dotY + 4, 0xff171717);
@@ -73,7 +73,7 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
                     restart.setMessage(Component.literal(run.resetPending()?"Сбрасываем попытку...":run.locallyActive()?"Повторить сброс попытки":"Возродиться и начать заново"));
                     restart.active=++deathScreenTicks[0]>=20&&!s.busy&&!run.resetPending()&&run.hasRun()&&(run.locallyActive()||run.status().equals("issued"));
                 });
-                ScreenEvents.afterExtract(screen).register((ignored,graphics,mouseX,mouseY,delta)->{
+                ClientEventsCompat.onAfterExtract(screen,(ignored,graphics,mouseX,mouseY,delta)->{
                     RunStateOwner.Snapshot run=s.runSnapshot();
                     String notice=run.resetPending()?"Сбрасываем попытку...":run.locallyActive()?(s.resetNotice.isEmpty()?"Попытка будет сброшена":"Не удалось сбросить попытку"):run.status().equals("issued")?"Попытка сброшена. Время обнулено.":s.resetNotice;
                     graphics.centeredText(client.font,notice,w/2,Math.max(4,firstY-14),0xffffffff);
@@ -131,7 +131,7 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
                 if(!s.busy&&System.currentTimeMillis()-heartbeat>30000){heartbeat=System.currentTimeMillis();s.event("heartbeat");}
             }
         });
-        HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT,Identifier.fromNamespaceAndPath("speedruns-mod","run"),(graphics,tickCounter)->{
+        ClientEventsCompat.addHudBefore(VanillaHudElements.CHAT,Identifier.fromNamespaceAndPath("speedruns-mod","run"),graphics->{
             LibriumRealtime.INSTANCE.renderHud(graphics,net.minecraft.client.Minecraft.getInstance().font);
             RunStateOwner.Snapshot run=s.runSnapshot();
             if(!(run.locallyActive()||run.startPending()||s.startFailed||!s.resetNotice.isEmpty()))return;
@@ -168,7 +168,7 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
         client.gui.hud.setTitle(Component.literal(title).withStyle(ChatFormatting.GOLD));
         client.player.sendSystemMessage(Component.literal("Забег завершён за " + time + " — ")
                 .withStyle(ChatFormatting.GREEN).append(item.copy().withStyle(ChatFormatting.GOLD)));
-        client.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.PLAYER_LEVELUP, 1.0F));
+        UiSound.play(client.getSoundManager(), SoundEvents.PLAYER_LEVELUP, 1.0F);
     }
 
     private static int countTarget(net.minecraft.client.Minecraft client,String target){int count=0;for(var stack:client.player.getInventory().getNonEquipmentItems())if(!stack.isEmpty()&&BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals(target))count+=stack.getCount();return count;}

@@ -17,6 +17,7 @@ import com.google.gson.JsonParser;
 import com.libriumteam.speedruns_mod.client.LibriumScreen;
 import com.libriumteam.speedruns_mod.client.LibriumService;
 import com.libriumteam.speedruns_mod.client.RunScreen;
+import com.libriumteam.speedruns_mod.integration.ClientRuntime;
 import com.libriumteam.speedruns_mod.integration.LocalLibriumBackend;
 import com.mojang.blaze3d.platform.InputConstants;
 import java.io.IOException;
@@ -473,7 +474,7 @@ final class RealWorldE2E {
         server.runCommand("clear @a");
         context.waitFor(client -> itemCount(client, "minecraft:diamond") == 0 && itemCount(client, "minecraft:dirt") == 0, 200);
         LocalLibriumBackend.Run run = api.issueModRun(new LocalLibriumBackend.Scenario(
-                SERVER_ADDRESS, "minecraft:diamond", "Алмаз", "Test Survival", "26.3"));
+                SERVER_ADDRESS, "minecraft:diamond", "Алмаз", "Test Survival", ClientRuntime.minecraftVersion()));
         context.runOnClient(client -> service.fetch());
         context.waitFor(client -> !service.busy && run.id.equals(service.runId()) && service.runStatus().equals("issued"), 400);
         context.getInput().pressKey(InputConstants.KEY_J);

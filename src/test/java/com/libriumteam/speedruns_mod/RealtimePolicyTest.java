@@ -55,7 +55,7 @@ class RealtimePolicyTest {
 
     @Test @DisplayName("WS client hello is strict and preserves Cyrillic device names")
     void hello() {
-        JsonObject hello = JsonParser.parseString(RealtimeProtocol.clientHello("26.3", "1.0.2", "  Домашний ПК  ")).getAsJsonObject();
+        JsonObject hello = JsonParser.parseString(RealtimeProtocol.clientHello("test-version", "1.0.2", "  Домашний ПК  ")).getAsJsonObject();
         assertEquals(java.util.Set.of("v", "type", "data"), hello.keySet());
         assertEquals(1, hello.get("v").getAsInt());
         assertEquals("client.hello", hello.get("type").getAsString());
@@ -63,10 +63,10 @@ class RealtimePolicyTest {
         assertEquals(java.util.Set.of("minecraftVersion", "modVersion", "deviceName"), data.keySet());
         assertEquals("Домашний ПК", data.get("deviceName").getAsString());
         assertThrows(IllegalArgumentException.class, () -> RealtimeProtocol.clientHello("", "1.0.2", "PC"));
-        assertThrows(IllegalArgumentException.class, () -> RealtimeProtocol.clientHello("26.3", "bad version!", "PC"));
-        assertThrows(IllegalArgumentException.class, () -> RealtimeProtocol.clientHello("26.3", "1.0.2", " "));
-        assertThrows(IllegalArgumentException.class, () -> RealtimeProtocol.clientHello("26.3", "1.0.2", "a\nb"));
-        assertThrows(IllegalArgumentException.class, () -> RealtimeProtocol.clientHello("26.3", "1.0.2", "x".repeat(65)));
+        assertThrows(IllegalArgumentException.class, () -> RealtimeProtocol.clientHello("test-version", "bad version!", "PC"));
+        assertThrows(IllegalArgumentException.class, () -> RealtimeProtocol.clientHello("test-version", "1.0.2", " "));
+        assertThrows(IllegalArgumentException.class, () -> RealtimeProtocol.clientHello("test-version", "1.0.2", "a\nb"));
+        assertThrows(IllegalArgumentException.class, () -> RealtimeProtocol.clientHello("test-version", "1.0.2", "x".repeat(65)));
     }
 
     @Test @DisplayName("WS command acknowledgements are strict")

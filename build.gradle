@@ -52,7 +52,7 @@ dependencies {
 
 	// Fabric API. This is technically optional, but you probably want it anyway.
 	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
-    compileOnly("com.terraformersmc:modmenu:21.0.3") { transitive = false }
+    compileOnly("com.terraformersmc:modmenu:${project.modmenu_version}") { transitive = false }
 
     testImplementation platform('org.junit:junit-bom:5.13.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
@@ -67,6 +67,11 @@ test {
 
 // Integration fixtures and tests live outside the production JAR and outside quick unit tests.
 sourceSets {
+    // Only the thin client API adapters differ between supported Minecraft versions;
+    // production logic, resources and tests stay shared.
+    client {
+        java.srcDir "src/compat/${project.minecraft_version}/java"
+    }
     integrationTest {
         java.srcDir 'src/integrationTest/java'
         compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
@@ -94,8 +99,8 @@ configurations {
 }
 
 dependencies {
-    gametestmenuCompileOnly("com.terraformersmc:modmenu:21.0.3") { transitive = false }
-    gametestmenuRuntimeOnly("com.terraformersmc:modmenu:21.0.3") { transitive = false }
+    gametestmenuCompileOnly("com.terraformersmc:modmenu:${project.modmenu_version}") { transitive = false }
+    gametestmenuRuntimeOnly("com.terraformersmc:modmenu:${project.modmenu_version}") { transitive = false }
 }
 
 tasks.register('integrationTest', Test) {
@@ -122,12 +127,16 @@ loom.mods {
     }
 }
 
+loom.runs.named("clientGameTest").configure { run ->
+    run.getRunDirectory().set(project.file("build/run/${project.minecraft_version}/clientGameTest"))
+}
+
 loom.runs.create("clientGameTestMenu") { run ->
     run.inherit(loom.runs.getByName("clientGameTest"))
     run.getSourceSet().set("gametestmenu")
-    run.getRunDirectory().set(project.file("build/run/clientGameTestMenu"))
+    run.getRunDirectory().set(project.file("build/run/${project.minecraft_version}/clientGameTestMenu"))
     run.getSystemProperties().put("fabric.client.gametest", "")
-    run.getSystemProperties().put("fabric.client.gametest.testModResourcesPath", project.file("src/gametestmenu/resources").absolutePath)
+    run.getSystemProperties().put("fabric.client.gametest.testModResourcesPath", layout.buildDirectory.dir("resources/gametestmenu").get().asFile.absolutePath)
     run.getDisplayName().set("Minecraft Client GameTest (Mod Menu profile)")
 }
 
@@ -142,10 +151,30 @@ jacocoTestReport {
 
 processResources {
 	def version = project.version
+	def minecraftVersion = project.minecraft_version
 	inputs.property "version", version
+	inputs.property "minecraftVersion", minecraftVersion
 
 	filesMatching("fabric.mod.json") {
-		expand "version": version
+		expand "version": version, "minecraft_version": minecraftVersion
+	}
+}
+
+tasks.named('processGametestResources', ProcessResources).configure {
+	def minecraftVersion = project.minecraft_version
+	inputs.property "minecraftVersion", minecraftVersion
+	filesMatching("fabric.mod.json") {
+		expand "minecraft_version": minecraftVersion
+	}
+}
+
+tasks.named('processGametestmenuResources', ProcessResources).configure {
+	def minecraftVersion = project.minecraft_version
+	def modmenuVersion = project.modmenu_version
+	inputs.property "minecraftVersion", minecraftVersion
+	inputs.property "modmenuVersion", modmenuVersion
+	filesMatching("fabric.mod.json") {
+		expand "minecraft_version": minecraftVersion, "modmenu_version": modmenuVersion
 	}
 }
 
@@ -176,20 +205,27 @@ jar {
 // Client suites. Both wrapper tasks start one real Minecraft process; the full suite includes
 // the smoke checks in that same session instead of launching the client twice.
 def requestedGameSuite = gradle.startParameter.taskNames.any { it == 'clientFullTest' || it.endsWith(':clientFullTest') } ? 'full' : 'smoke'
-def gameTestRunDir = layout.buildDirectory.dir('run/clientGameTest')
+def gameTestRunDir = layout.buildDirectory.dir("run/${project.minecraft_version}/clientGameTest")
+def clientMetadataDir = layout.buildDirectory.dir("run/${project.minecraft_version}/client-metadata")
 def gameApiPort = 48731
 
 tasks.named('runClientGameTest', JavaExec).configure {
 	group = 'verification'
-	description = 'Runs the isolated Fabric client GameTest suite inside real Minecraft.'
+	description = "Runs the isolated Fabric client GameTest suite inside real Minecraft ${project.minecraft_version}."
 	systemProperty 'speedruns.test.suite', requestedGameSuite
 	systemProperty 'speedruns.test.apiPort', gameApiPort.toString()
 	systemProperty 'speedruns.test.junitDir', layout.buildDirectory.dir('test-results/client' + (requestedGameSuite == 'full' ? 'FullTest' : 'SmokeTest')).get().asFile.absolutePath
-	systemProperty 'speedruns.test.artifactDir', layout.buildDirectory.dir('ci/client-metadata').get().asFile.absolutePath
+	systemProperty 'speedruns.test.artifactDir', clientMetadataDir.get().asFile.absolutePath
+	systemProperty 'speedruns.test.expectedMinecraftVersion', project.minecraft_version.toString()
+	systemProperty 'speedruns.test.expectedLoaderVersion', project.loader_version.toString()
+	systemProperty 'speedruns.test.expectedFabricApiVersion', project.fabric_api_version.toString()
+	systemProperty 'speedruns.test.expectedModMenuVersion', project.modmenu_version.toString()
 	outputs.upToDateWhen { false }
 	doFirst {
 		delete layout.buildDirectory.dir('test-results/client' + (requestedGameSuite == 'full' ? 'FullTest' : 'SmokeTest')).get().asFile
-		delete new File(layout.buildDirectory.dir('ci/client-metadata').get().asFile, "game-checks-${requestedGameSuite}.json")
+		def metadataDir = clientMetadataDir.get().asFile
+		delete metadataDir
+		metadataDir.mkdirs()
 		def runDirFile = gameTestRunDir.get().asFile
 		runDirFile.listFiles()?.each { if (it.name != 'eula.txt') it.deleteDir() }
 		def configDir = gameTestRunDir.get().dir('config').asFile
@@ -219,16 +255,19 @@ def stageClientResults = tasks.register('stageClientResults') {
 			if (source.exists()) copy { from source; into target }
 		}
 		def metadata = new File(ci, 'logs/metadata'); metadata.mkdirs()
-		def clientMetadata = layout.buildDirectory.dir('ci/client-metadata').get().asFile
-		["game-checks-${requestedGameSuite}.json", "game-world-observations-${requestedGameSuite}.json", 'realtime-log-full.json', 'restart-prep-observations.json', 'visual-matrix.json'].each { fileName ->
+		def clientMetadata = clientMetadataDir.get().asFile
+		["game-checks-${requestedGameSuite}.json", "runtime-${requestedGameSuite}.json", "game-world-observations-${requestedGameSuite}.json", 'realtime-log-full.json', 'restart-prep-observations.json', 'visual-matrix.json'].each { fileName ->
 			def sourceFile = new File(clientMetadata, fileName)
 			if (sourceFile.exists()) copy { from sourceFile; into metadata }
 		}
 		new File(metadata, 'session.json').text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
 			minecraftVersion: project.minecraft_version,
+			loaderVersion: project.loader_version,
+			fabricApiVersion: project.fabric_api_version,
+			modMenuVersion: project.modmenu_version,
 			suite: requestedGameSuite,
 			javaVersion: System.getProperty('java.version'),
-			runDirectory: 'build/run/clientGameTest',
+			runDirectory: "build/run/${project.minecraft_version}/clientGameTest",
 			api: "http://127.0.0.1:$gameApiPort/speedruns",
 			productionApiAllowed: false
 		]))
@@ -237,14 +276,14 @@ def stageClientResults = tasks.register('stageClientResults') {
 
 tasks.register('clientSmokeTest') {
 	group = 'verification'
-	description = 'Runs smoke checks in the real Minecraft 26.3 client.'
+	description = "Runs smoke checks in the real Minecraft ${project.minecraft_version} client."
 	dependsOn tasks.named('runClientGameTest')
 	finalizedBy stageClientResults
 }
 
 tasks.register('clientFullTest') {
 	group = 'verification'
-	description = 'Runs smoke, end-to-end and visual checks in one real Minecraft 26.3 session.'
+	description = "Runs smoke, end-to-end and visual checks in one real Minecraft ${project.minecraft_version} session."
 	dependsOn tasks.named('runClientGameTest')
 	finalizedBy stageClientResults
 }
@@ -252,7 +291,7 @@ tasks.register('clientFullTest') {
 // E2E-16/E2E-18 second real Minecraft profile. It reuses the refresh-only config saved by the
 // completed first/full process, starts a test-only seeded ephemeral loopback fixture on the same
 // port, and runs a second Java/Minecraft process with Mod Menu runtime dependency only here.
-def menuGameTestRunDir = layout.buildDirectory.dir('run/clientGameTestMenu')
+def menuGameTestRunDir = layout.buildDirectory.dir("run/${project.minecraft_version}/clientGameTestMenu")
 def menuFixtureReady = layout.buildDirectory.file('tmp/seeded-fixture-menu.ready')
 def menuFixtureLog = layout.buildDirectory.file('tmp/seeded-fixture-menu.log')
 // Keep the Process created by this Gradle invocation only. A persisted PID can be stale after an
@@ -286,14 +325,20 @@ tasks.named('runClientGameTestMenu', JavaExec).configure {
 	systemProperty 'speedruns.test.suite', 'menu'
 	systemProperty 'speedruns.test.apiPort', gameApiPort.toString()
 	systemProperty 'speedruns.test.junitDir', layout.buildDirectory.dir('test-results/clientMenuTest').get().asFile.absolutePath
-	systemProperty 'speedruns.test.artifactDir', layout.buildDirectory.dir('ci/client-metadata').get().asFile.absolutePath
+	systemProperty 'speedruns.test.artifactDir', clientMetadataDir.get().asFile.absolutePath
+	systemProperty 'speedruns.test.expectedMinecraftVersion', project.minecraft_version.toString()
+	systemProperty 'speedruns.test.expectedLoaderVersion', project.loader_version.toString()
+	systemProperty 'speedruns.test.expectedFabricApiVersion', project.fabric_api_version.toString()
+	systemProperty 'speedruns.test.expectedModMenuVersion', project.modmenu_version.toString()
 	outputs.upToDateWhen { false }
 	dependsOn tasks.named('compileIntegrationTestJava')
+	dependsOn tasks.named('processGametestmenuResources')
 	doFirst {
 		delete layout.buildDirectory.dir('test-results/clientMenuTest').get().asFile
 		delete menuGameTestRunDir.get().asFile
-		def clientMetadata = layout.buildDirectory.dir('ci/client-metadata').get().asFile
-		['game-checks-menu.json', 'restart-menu-observations.json'].each { new File(clientMetadata, it).delete() }
+		def clientMetadata = clientMetadataDir.get().asFile
+		clientMetadata.mkdirs()
+		['game-checks-menu.json', 'runtime-menu.json', 'restart-menu-observations.json'].each { new File(clientMetadata, it).delete() }
 		def sourceConfig = gameTestRunDir.get().dir('config').file('librium-speedruns.json').asFile
 		if (!sourceConfig.exists()) {
 			throw new GradleException("E2E-16 requires preserved refresh-only config from a completed clientFullTest run (missing ${sourceConfig})")
@@ -378,17 +423,20 @@ def stageMenuClientResults = tasks.register('stageMenuClientResults') {
 		}
 		def metadata = new File(ci, 'logs/metadata')
 		metadata.mkdirs()
-		def clientMetadata = layout.buildDirectory.dir('ci/client-metadata').get().asFile
-		['game-checks-menu.json', 'restart-menu-observations.json'].each { fileName ->
+		def clientMetadata = clientMetadataDir.get().asFile
+		['game-checks-menu.json', 'runtime-menu.json', 'restart-menu-observations.json'].each { fileName ->
 			def sourceFile = new File(clientMetadata, fileName)
 			if (sourceFile.exists()) copy { from sourceFile; into metadata }
 		}
 		new File(metadata, 'session-menu.json').text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
 			minecraftVersion: project.minecraft_version,
+			loaderVersion: project.loader_version,
+			fabricApiVersion: project.fabric_api_version,
+			modMenuVersion: project.modmenu_version,
 			suite: 'menu',
-			profile: 'modmenu-21.0.3',
+			profile: "modmenu-${project.modmenu_version}",
 			javaVersion: System.getProperty('java.version'),
-			runDirectory: 'build/run/clientGameTestMenu',
+			runDirectory: "build/run/${project.minecraft_version}/clientGameTestMenu",
 			api: "http://127.0.0.1:$gameApiPort/speedruns",
 			productionApiAllowed: false,
 			modMenuRuntimeOnlyInThisProfile: true

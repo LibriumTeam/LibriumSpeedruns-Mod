@@ -1,6 +1,8 @@
 package com.libriumteam.speedruns_mod.client;
 
 import com.libriumteam.speedruns_mod.RunStateOwner;
+import com.libriumteam.speedruns_mod.client.compat.CompatScreen;
+import com.libriumteam.speedruns_mod.client.compat.WidgetCompat;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
@@ -15,7 +17,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import java.net.URI;
 
-public class LibriumScreen extends Screen {
+public class LibriumScreen extends CompatScreen {
     private final Screen parent;
     private final LibriumService s=LibriumService.INSTANCE;
     private Button account, taskButton, reconnect;
@@ -44,7 +46,7 @@ public class LibriumScreen extends Screen {
         if (reconnect != null) {
             var state = LibriumRealtime.INSTANCE.state();
             boolean available = s.hasStoredSession() && (state.canRetry() || state == com.libriumteam.speedruns_mod.RealtimeState.SESSION_SUPERSEDED);
-            reconnect.visible = available;
+            WidgetCompat.setVisible(reconnect, available);
             reconnect.active = available;
             reconnect.setMessage(Component.literal(state.action()));
         }
@@ -77,8 +79,7 @@ public class LibriumScreen extends Screen {
         ServerData data=new ServerData("Librium Speedruns",run.address(),ServerData.Type.OTHER);
         ConnectScreen.startConnecting(parent,mc,expected,data,false,null);
     }
-    @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float delta){
-        super.extractRenderState(g,mx,my,delta);
+    @Override protected void renderScreen(GuiGraphicsExtractor g,int mx,int my,float delta){
         g.centeredText(font,title,width/2,Math.max(8,buttonY-42),0xffffffff);
         g.centeredText(font,s.nickname.isEmpty()?"Аккаунт не привязан":"Подключённый аккаунт",width/2,Math.max(20,buttonY-27),0xffdddddd);
         var realtimeState=LibriumRealtime.INSTANCE.state();

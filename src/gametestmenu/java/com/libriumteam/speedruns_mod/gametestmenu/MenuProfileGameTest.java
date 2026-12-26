@@ -4,6 +4,8 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.libriumteam.speedruns_mod.client.LibriumScreen;
 import com.libriumteam.speedruns_mod.client.LibriumService;
+import com.libriumteam.speedruns_mod.client.compat.WidgetCompat;
+import com.libriumteam.speedruns_mod.integration.ClientRuntime;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.terraformersmc.modmenu.api.ModMenuApi;
 import com.terraformersmc.modmenu.gui.ModsScreen;
@@ -36,7 +38,7 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Second isolated real Minecraft process for E2E-16 (preserved refresh-only restart) and
- * E2E-18 (real Mod Menu 21.0.3 add-on settings entrypoint). Test-only, never part of release JAR.
+ * E2E-18 (real Mod Menu add-on settings entrypoint). Test-only, never part of release JAR.
  */
 public final class MenuProfileGameTest implements FabricClientGameTest {
     private static final Logger LOGGER = LoggerFactory.getLogger("speedruns-mod-gametest-menu");
@@ -50,11 +52,16 @@ public final class MenuProfileGameTest implements FabricClientGameTest {
         observations.addProperty("generatedAt", Instant.now().toString());
         observations.addProperty("pid", ProcessHandle.current().pid());
         observations.addProperty("gameDir", FabricLoader.getInstance().getGameDir().getFileName().toString());
-        observations.addProperty("minecraftVersion", "26.3");
+        observations.addProperty("minecraftVersion", ClientRuntime.minecraftVersion());
+        observations.addProperty("fabricLoaderVersion", ClientRuntime.loaderVersion());
+        observations.addProperty("fabricApiVersion", ClientRuntime.fabricApiVersion());
+        observations.addProperty("javaVersion", System.getProperty("java.version"));
         observations.addProperty("api", "http://127.0.0.1:" + API_PORT + "/speedruns");
         observations.addProperty("modMenuLoaded", FabricLoader.getInstance().isModLoaded("modmenu"));
+        observations.add("runtime", ClientRuntime.snapshot());
         boolean completed = false;
         try {
+            ClientRuntime.writeArtifact("menu", Path.of(System.getProperty("speedruns.test.artifactDir", "build/ci/client-metadata")));
             context.waitForScreen(TitleScreen.class);
             context.waitFor(client -> client.gui.overlay() == null, 100);
             context.waitTicks(20);
@@ -73,6 +80,7 @@ public final class MenuProfileGameTest implements FabricClientGameTest {
 
     private static void runRestartCheck(ClientGameTestContext context, Evidence evidence, JsonObject observations) {
         evidence.check("E2E-16", "New real client restores the preserved refresh-only session with one refresh+me and no new device-code", () -> {
+            ClientRuntime.requireExpectedRuntime(true);
             LibriumService service = LibriumService.INSTANCE;
             context.waitFor(client -> service.nickname.equals("TestRunner") && !service.busy, 400);
             // Let any initial realtime fallback settle so no late auth call is missed by the audit.
@@ -118,12 +126,13 @@ public final class MenuProfileGameTest implements FabricClientGameTest {
     }
 
     private static void runModMenuCheck(ClientGameTestContext context, Evidence evidence, JsonObject observations) {
-        evidence.check("E2E-18", "Real Mod Menu 21.0.3 opens Librium add-on settings through the standard modmenu entrypoint", () -> {
+        evidence.check("E2E-18", "Real Mod Menu opens Librium add-on settings through the standard modmenu entrypoint", () -> {
             require(FabricLoader.getInstance().isModLoaded("modmenu"), "Mod Menu is not loaded in the Mod Menu profile");
             require(FabricLoader.getInstance().isModLoaded("speedruns-mod"), "production mod is not loaded");
+            ClientRuntime.requireExpectedRuntime(true);
             String version = FabricLoader.getInstance().getModContainer("modmenu").orElseThrow()
                     .getMetadata().getVersion().getFriendlyString();
-            require("21.0.3".equals(version), "unexpected Mod Menu version: " + version);
+            require(ClientRuntime.expectedModMenuVersion().equals(version), "unexpected Mod Menu version: " + version);
             context.waitForScreen(TitleScreen.class);
             context.waitTicks(2);
             String modsLabel = ModMenuApi.createModsButtonText().getString();
@@ -234,8 +243,7 @@ public final class MenuProfileGameTest implements FabricClientGameTest {
     private static void click(ClientGameTestContext context, ButtonInfo button) {
         double targetX = (button.x + button.width / 2.0) * button.scaleX;
         double targetY = (button.y + button.height / 2.0) * button.scaleY;
-        double[] cursor = context.computeOnClient(client -> new double[] {client.mouseHandler.xpos(), client.mouseHandler.ypos()});
-        context.getInput().moveCursor(targetX - cursor[0], targetY - cursor[1]);
+        context.getInput().setCursorPos(targetX, targetY);
         context.waitTick();
         context.getInput().pressMouse(InputConstants.MOUSE_BUTTON_LEFT);
     }
@@ -246,8 +254,7 @@ public final class MenuProfileGameTest implements FabricClientGameTest {
             double scaleY = (double) client.getWindow().getScreenHeight() / client.getWindow().getGuiScaledHeight();
             return new double[] {guiX * scaleX, guiY * scaleY};
         });
-        double[] cursor = context.computeOnClient(client -> new double[] {client.mouseHandler.xpos(), client.mouseHandler.ypos()});
-        context.getInput().moveCursor(target[0] - cursor[0], target[1] - cursor[1]);
+        context.getInput().setCursorPos(target[0], target[1]);
         context.waitTick();
         context.getInput().pressMouse(InputConstants.MOUSE_BUTTON_LEFT);
     }
@@ -259,7 +266,7 @@ public final class MenuProfileGameTest implements FabricClientGameTest {
                 double scaleX = (double) client.getWindow().getScreenWidth() / client.getWindow().getGuiScaledWidth();
                 double scaleY = (double) client.getWindow().getScreenHeight() / client.getWindow().getGuiScaledHeight();
                 return new ButtonInfo(button.getX(), button.getY(), button.getWidth(), button.getHeight(),
-                        button.visible, button.active, scaleX, scaleY);
+                        WidgetCompat.isVisible(button), button.active, scaleX, scaleY);
             }
         }
         return null;
