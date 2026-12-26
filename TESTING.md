@@ -29,7 +29,7 @@
 | 26.3 | 0.20.1 | 0.166.0+26.3 | 21.0.3 | 9.8.2 / 1.19.7 | 25+ (фактически JDK 26.0.1) | Standard 195/195, 114,32 с; QA Full 215/215 сохранён из этапа 3 |
 | 26.4.1 | 0.20.1 | 0.170.1+26.4.1 | 22.0.0-rc.3 | 9.8.2 / 1.19.7 | 25+ (фактически JDK 26.0.1) | Quick 133/133; Standard 195/195, 117,71 с; предварительный Full 215/215, 223,4 с |
 
-Обе версии собираются из общего проекта: параметры `-Pminecraft_version`, `-Pfabric_api_version` и `-Pmodmenu_version` заданы в `mod-ci.json`. Отличаются только тонкие адаптеры клиентского API в `src/compat/<версия>/java`; общий код, ресурсы и тесты остались общими. `fabric.mod.json` продукта и тестовых модов раскрывает точную версию Minecraft соответствующей сборки. GameTest и второй Mod Menu профиль работают в отдельных версионных каталогах `build/run/<версия>/clientGameTest`, `build/run/<версия>/clientGameTestMenu` и `build/run/<версия>/client-metadata`. Фактические версии Minecraft/Loader/Fabric API/Java записываются клиентом в `runtime-<suite>.json` и `restart-menu-observations.json`, а проверяются в `GAME-02`/`E2E-16`/`E2E-18`. Тестовые фикстуры и `client.hello` берут версию Minecraft из запущенного клиента, а не из захардкоженного значения 26.3.
+Обе версии собираются из общего проекта: параметры `-Pminecraft_version`, `-Pfabric_api_version` и `-Pmodmenu_version` заданы в `mod-ci.json`. Отличаются только тонкие адаптеры клиентского API в `src/compat/<версия>/java`; общий код, ресурсы и тесты остались общими. `fabric.mod.json` продукта и тестовых модов раскрывает точную версию Minecraft соответствующей сборки, а версия продукта берётся из единственного источника `gradle.properties` (сейчас `1.1.0`). GameTest и второй Mod Menu профиль работают в отдельных версионных каталогах `build/run/<версия>/clientGameTest`, `build/run/<версия>/clientGameTestMenu` и `build/run/<версия>/client-metadata`. Фактические версии Minecraft/мода/Loader/Fabric API/Java записываются клиентом в `runtime-<suite>.json`, `restart-menu-observations.json` и `visual-matrix.json`; `GAME-02` независимо сверяет `modVersion` из Fabric metadata, а `WS-02` — `modVersion` из `client.hello` с ожидаемой версией из Gradle system property. Тестовые фикстуры и `client.hello` берут версию Minecraft из запущенного клиента, а не из захардкоженного значения 26.3.
 
 Артефакты этапа 4 (`-ReportDir C:/Users/Ndendena/Documents/ChatGPT/DEV/speedruns-release-artifacts/04-compatibility`):
 
@@ -72,7 +72,7 @@
 ### Smoke и корректное завершение
 
 - `GAME-01` — окно Minecraft доходит до главного меню; открытое главное меню (`GAME-05`) является предусловием этой проверки.
-- `GAME-02` — Fabric загрузил продуктовый мод 1.0.2.
+- `GAME-02` — Fabric загрузил продуктовый мод; версия из Fabric metadata сверена с Gradle system property `speedruns.test.expectedModVersion` (сейчас `1.1.0`).
 - `GAME-03` — инициализаторы не прервали запуск, экран остался главным меню.
 - `GAME-04` — клиентский Mixin реально выполнил injection и оставил пассивную метку `MixinProbe`; серверный Mixin отдельно отмечает загрузку временного dedicated server.
 - `GAME-06` — кнопка `Librium Speedruns` видима, активна и целиком находится в GUI-области.
@@ -90,7 +90,7 @@
 
 `WS-01` выполняется в Standard/Full на чистом HTTP-фикстуре и фиксирует отказ upgrade 404, `MANUAL_SYNC` и отсутствие автопереподключения. В Full после него тот же тестовый аккаунт и состояние фикстура сохраняются за loopback-фронтендом Netty; реальный Minecraft-клиент проверяет:
 
-- `WS-02` — handshake с `Authorization: Bearer …` только в заголовке, URL `/speedruns/realtime` без query/токена, `client.hello` v1 с версиями и именем устройства;
+- `WS-02` — handshake с `Authorization: Bearer …` только в заголовке, URL `/speedruns/realtime` без query/токена, `client.hello` v1 с версиями (ожидаемая версия мода из Gradle system property) и именем устройства;
 - `WS-03` — `connection.ready` запускает REST `GET /mod/runs/current` и загружает выданное задание;
 - `WS-04` — `run.changed` обновляет задание через REST;
 - `WS-05` — `run.cancelled` очищает отменённое задание через REST;

@@ -16,6 +16,7 @@ public final class ClientRuntime {
     private ClientRuntime() { }
 
     public static String minecraftVersion() { return modVersion("minecraft"); }
+    public static String speedrunsModVersion() { return modVersion("speedruns-mod"); }
     public static String loaderVersion() { return modVersion("fabricloader"); }
     public static String fabricApiVersion() { return modVersion("fabric-api"); }
     public static String optionalModVersion(String id) {
@@ -32,11 +33,14 @@ public final class ClientRuntime {
     public static String expectedLoaderVersion() { return expected("speedruns.test.expectedLoaderVersion"); }
     public static String expectedFabricApiVersion() { return expected("speedruns.test.expectedFabricApiVersion"); }
     public static String expectedModMenuVersion() { return expected("speedruns.test.expectedModMenuVersion"); }
+    public static String expectedModVersion() { return expected("speedruns.test.expectedModVersion"); }
 
     public static JsonObject snapshot() {
         JsonObject json = new JsonObject();
         json.addProperty("minecraftVersion", minecraftVersion());
         json.addProperty("expectedMinecraftVersion", expectedMinecraftVersion());
+        json.addProperty("modVersion", speedrunsModVersion());
+        json.addProperty("expectedModVersion", expectedModVersion());
         json.addProperty("fabricLoaderVersion", loaderVersion());
         json.addProperty("expectedLoaderVersion", expectedLoaderVersion());
         json.addProperty("fabricApiVersion", fabricApiVersion());

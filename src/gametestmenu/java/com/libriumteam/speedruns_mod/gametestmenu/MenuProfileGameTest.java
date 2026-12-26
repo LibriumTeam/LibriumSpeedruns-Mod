@@ -53,6 +53,7 @@ public final class MenuProfileGameTest implements FabricClientGameTest {
         observations.addProperty("pid", ProcessHandle.current().pid());
         observations.addProperty("gameDir", FabricLoader.getInstance().getGameDir().getFileName().toString());
         observations.addProperty("minecraftVersion", ClientRuntime.minecraftVersion());
+        observations.addProperty("modVersion", ClientRuntime.speedrunsModVersion());
         observations.addProperty("fabricLoaderVersion", ClientRuntime.loaderVersion());
         observations.addProperty("fabricApiVersion", ClientRuntime.fabricApiVersion());
         observations.addProperty("javaVersion", System.getProperty("java.version"));

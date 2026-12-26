@@ -84,7 +84,8 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
         evidence.check("GAME-02", "Fabric loaded the production mod", () -> {
             require(FabricLoader.getInstance().isModLoaded("speedruns-mod"), "speedruns-mod is not loaded");
             String version = FabricLoader.getInstance().getModContainer("speedruns-mod").orElseThrow().getMetadata().getVersion().getFriendlyString();
-            require(version.equals("1.0.2"), "unexpected mod version " + version);
+            require(ClientRuntime.expectedModVersion().equals(version),
+                    "loaded mod version " + version + " != expected " + ClientRuntime.expectedModVersion());
             ClientRuntime.requireExpectedRuntime(false);
         });
         evidence.check("GAME-03", "Mod initializers completed without aborting client startup", () -> {
@@ -898,7 +899,8 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
                 JsonObject data = hello.data();
                 require(data.keySet().equals(Set.of("minecraftVersion", "modVersion", "deviceName")), "client.hello data keys: " + data.keySet());
                 require(ClientRuntime.minecraftVersion().equals(data.get("minecraftVersion").getAsString()), "client.hello minecraftVersion: " + data.get("minecraftVersion"));
-                require("1.0.2".equals(data.get("modVersion").getAsString()), "client.hello modVersion: " + data.get("modVersion"));
+                require(ClientRuntime.expectedModVersion().equals(data.get("modVersion").getAsString()),
+                        "client.hello modVersion: " + data.get("modVersion") + " != expected " + ClientRuntime.expectedModVersion());
                 String deviceName = data.get("deviceName").getAsString();
                 require(!deviceName.isBlank() && deviceName.length() <= 64, "client.hello deviceName invalid");
                 require(!api.containsCredential(envelope.toString()), "credential leaked into client.hello");

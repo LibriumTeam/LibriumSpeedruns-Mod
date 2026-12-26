@@ -220,6 +220,7 @@ tasks.named('runClientGameTest', JavaExec).configure {
 	systemProperty 'speedruns.test.expectedLoaderVersion', project.loader_version.toString()
 	systemProperty 'speedruns.test.expectedFabricApiVersion', project.fabric_api_version.toString()
 	systemProperty 'speedruns.test.expectedModMenuVersion', project.modmenu_version.toString()
+	systemProperty 'speedruns.test.expectedModVersion', project.version.toString()
 	outputs.upToDateWhen { false }
 	doFirst {
 		delete layout.buildDirectory.dir('test-results/client' + (requestedGameSuite == 'full' ? 'FullTest' : 'SmokeTest')).get().asFile
@@ -262,6 +263,7 @@ def stageClientResults = tasks.register('stageClientResults') {
 		}
 		new File(metadata, 'session.json').text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
 			minecraftVersion: project.minecraft_version,
+			modVersion: project.version,
 			loaderVersion: project.loader_version,
 			fabricApiVersion: project.fabric_api_version,
 			modMenuVersion: project.modmenu_version,
@@ -330,6 +332,7 @@ tasks.named('runClientGameTestMenu', JavaExec).configure {
 	systemProperty 'speedruns.test.expectedLoaderVersion', project.loader_version.toString()
 	systemProperty 'speedruns.test.expectedFabricApiVersion', project.fabric_api_version.toString()
 	systemProperty 'speedruns.test.expectedModMenuVersion', project.modmenu_version.toString()
+	systemProperty 'speedruns.test.expectedModVersion', project.version.toString()
 	outputs.upToDateWhen { false }
 	dependsOn tasks.named('compileIntegrationTestJava')
 	dependsOn tasks.named('processGametestmenuResources')
@@ -430,6 +433,7 @@ def stageMenuClientResults = tasks.register('stageMenuClientResults') {
 		}
 		new File(metadata, 'session-menu.json').text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
 			minecraftVersion: project.minecraft_version,
+			modVersion: project.version,
 			loaderVersion: project.loader_version,
 			fabricApiVersion: project.fabric_api_version,
 			modMenuVersion: project.modmenu_version,

@@ -788,6 +788,7 @@ final class VisualMatrix {
         root.addProperty("suite", System.getProperty("speedruns.test.suite", "full"));
         root.addProperty("generatedAt", Instant.now().toString());
         root.addProperty("minecraftVersion", ClientRuntime.minecraftVersion());
+        root.addProperty("modVersion", ClientRuntime.speedrunsModVersion());
         root.add("runtime", ClientRuntime.snapshot());
         root.addProperty("apiLoopback", api.baseUrl());
         root.addProperty("productionApiUsed", false);
