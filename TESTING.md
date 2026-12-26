@@ -39,21 +39,27 @@
 - Предварительный Full 26.4.1 на рабочей (dirty) ревизии: `20261226T032451217Z-711884`, [summary.md](../speedruns-release-artifacts/04-compatibility/librium-speedruns/20261226T032451217Z-711884/summary.md), 215/215, `clientFullTest` 144,10 с + `clientRestartMenuTest` 37,42 с; [runtime-menu.json](../speedruns-release-artifacts/04-compatibility/librium-speedruns/20261226T032451217Z-711884/26.4.1/logs/client/metadata/runtime-menu.json) подтверждает Mod Menu 22.0.0-rc.3, [visual-matrix.json](../speedruns-release-artifacts/04-compatibility/librium-speedruns/20261226T032451217Z-711884/26.4.1/logs/client/metadata/visual-matrix.json) — 28 ячеек без ошибок. Финальный Full на чистой ревизии по матрице 26.3 + 26.4.1 выполняет этап 5 после ревью и коммита.
 - Первый красный Standard 26.4.1 (`20261226T031759718Z-d7a783`, 158/159): Loom-ран `clientGameTest` ещё использовал общий `build/run/clientGameTest` с сохранённой refresh-конфигурацией прошлого запуска, поэтому кнопка называлась «Проверить аккаунт» вместо «Привязать аккаунт». Исправлено разделением версионных run-каталогов; после этого Standard и Full зелёные.
 
-## Opt-in профиль vanilla 1.8.8 (Minecraft 26.4.1 + ViaFabricPlus 5.2.2)
+## Opt-in профиль vanilla control servers (Minecraft 26.4.1 + ViaFabricPlus 5.2.2)
 
-Изолированный клиентский профиль проверяет подключение современного клиента 26.4.1 + Fabric Loader 0.20.1 к официальному vanilla dedicated server 1.8.8 без VFP (отрицательный контроль) и с runtime-only ViaFabricPlus 5.2.2 (protocol 47). Обычные `Quick`/`Standard`/`Full` задачи VFP не загружают, релизный JAR тестовых классов и VFP не содержит. Зависимости скачиваются из официальных URL в `build/compat1888/downloads` (или `-Pspeedruns.compatCacheDir=<existing>`) с проверкой pinned SHA-256/SHA-1/size перед запуском. Запуск только на loopback, тестовые данные и порты уникальны для каждого прогона, серверный процесс останавливается только созданный тестом.
+Изолированный клиентский профиль проверяет подключение современного клиента 26.4.1 + Fabric Loader 0.20.1 к официальным vanilla dedicated servers 1.8.8, 1.13.2, 1.20.5 и 26.3 без VFP (отрицательный контроль 1.8.8) и с runtime-only ViaFabricPlus 5.2.2 (протоколы 47 / 404 / 766 / 777). Обычные `Quick`/`Standard`/`Full` задачи VFP не загружают, релизный JAR тестовых классов и VFP не содержит. Для 1.8.8 зависимости скачиваются из официальных URL в `build/compat1888/downloads` (или `-Pspeedruns.compatCacheDir=<existing>`); для 1.13.2/1.20.5/26.3 используются `../speedruns-version-coverage-artifacts/control-jars` с проверкой SHA-1/size по `catalog/mojang-control-versions.json` (пути переопределяются `-Pspeedruns.compatControlDir` и `-Pspeedruns.compatControlManifest`). Запуск только на loopback, тестовые данные и порты уникальны для каждого прогона, серверный процесс останавливается только созданный тестом.
 
 ```powershell
 # из Minecraft-Mod-CI; ReportDir опционален
 .\test.ps1 -Project '<path-to-speedruns-release>' -Mode standard -Version 26.4.1 -Scenario COMPAT-1888
 .\test.ps1 -Project '<path-to-speedruns-release>' -Mode standard -Version 26.4.1 -Scenario COMPAT-1888-LEGACY
+.\test.ps1 -Project '<path-to-speedruns-release>' -Mode standard -Version 26.4.1 -Scenario COMPAT-1132
+.\test.ps1 -Project '<path-to-speedruns-release>' -Mode standard -Version 26.4.1 -Scenario COMPAT-1205
+.\test.ps1 -Project '<path-to-speedruns-release>' -Mode standard -Version 26.4.1 -Scenario COMPAT-263
+.\test.ps1 -Project '<path-to-speedruns-release>' -Mode standard -Version 26.4.1 -Scenario COMPAT-ERAS
 
 # прямой запуск Gradle-задач (нужен JDK 26 и -P аргументы версии 26.4.1)
 ./gradlew.bat --no-configuration-cache clientCompat1888DirectTest clientCompat1888VfpTest clientCompat1888LegacyTest
+./gradlew.bat --no-configuration-cache clientCompat1132Test clientCompat1205Test clientCompat263Test
 ```
 
 - `COMPAT-1888`: direct control (без VFP → `DisconnectedScreen`), VFP diamond card/start/negative `stone 1 3` → modern `diorite` + finish, и legacy `minecraft:grass` 1.8.8 `2:0` → modern `grass_block` с server `targetId=minecraft:grass`.
 - `COMPAT-1888-LEGACY`: быстрый отдельный зелёный прогон legacy grass (`clientCompat1888LegacyTest`).
+- `COMPAT-1132` / `COMPAT-1205` / `COMPAT-263`: параметризованный VFP-профиль по таблице целей — 1.13.2 (`v1_13_2`, `minecraft:diamond`), 1.20.5 (`v1_20_5`, `minecraft:diamond_sword`), 26.3 (`v26_3`, `minecraft:diamond_pickaxe`); у каждой пары свой run dir, JUnit, JSON наблюдений (включая выбранный protocol и serverVersion), PNG карточки/HUD/финиша и серверный лог. `COMPAT-ERAS` объединяет три пары последовательно.
 - Правило клиентской идентичности: только для стабильных каталожных версий `1.8…1.12` (включая патчи, без snapshot/pre-release) `minecraft:grass` отображается в `minecraft:grass_block`; backend `targetId`/finish JSON не переписываются. Пустая/невалидная/неизвестная версия и `1.13+` алиас не применяют; диоритовая плита, diamond, `short_grass`/air/неизвестные id не подменяют цель.
 - VFP 5.2.2 SHA-256 `2b31db83c5768d4ece66dd920d00e7c127ca1d1bb3a7d3ffe729def3b7647d7b`; vanilla 1.8.8 server SHA-1 `5fafba3f58c40dc51b5c3ca72a98f62dfdae1db7` (SHA-256 `39aef720dc5309476f56f2e96a516f3dd3041bbbf442cbfd47d63acbd06af31e`).
 

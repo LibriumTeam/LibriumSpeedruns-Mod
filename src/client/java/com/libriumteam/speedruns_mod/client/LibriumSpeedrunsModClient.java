@@ -3,6 +3,7 @@ package com.libriumteam.speedruns_mod.client;
 import net.fabricmc.api.ClientModInitializer;
 import com.libriumteam.speedruns_mod.ConnectionTransitionPolicy;
 import com.libriumteam.speedruns_mod.RunStateOwner;
+import com.libriumteam.speedruns_mod.TargetIdentity;
 import com.libriumteam.speedruns_mod.client.compat.ClientEventsCompat;
 import com.libriumteam.speedruns_mod.client.compat.WidgetCompat;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
@@ -21,7 +22,6 @@ import net.minecraft.client.gui.screens.DeathScreen;
 import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
 import net.minecraft.network.chat.Component;
-import net.minecraft.core.registries.BuiltInRegistries;
 
 public class LibriumSpeedrunsModClient implements ClientModInitializer {
     private long heartbeat;
@@ -171,5 +171,5 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
         UiSound.play(client.getSoundManager(), SoundEvents.PLAYER_LEVELUP, 1.0F);
     }
 
-    private static int countTarget(net.minecraft.client.Minecraft client,RunStateOwner.Snapshot run){String target=com.libriumteam.speedruns_mod.TargetIdentity.clientItemId(run.targetId(),run.version());if(target.isBlank()||"minecraft:air".equals(target))return 0;var identifier=Identifier.tryParse(target);if(identifier==null)return 0;var expected=BuiltInRegistries.ITEM.getOptional(identifier).orElse(Items.AIR);if(expected==Items.AIR)return 0;int count=0;for(var stack:client.player.getInventory().getNonEquipmentItems())if(!stack.isEmpty()&&stack.getItem()==expected)count+=stack.getCount();return count;}
+    private static int countTarget(net.minecraft.client.Minecraft client,RunStateOwner.Snapshot run){String clientId=TargetIdentity.clientItemId(run.targetId(),run.version());if(!TargetIdentity.isUsableInventoryTarget(clientId))return 0;var expected=TargetItem.resolve(run.targetId(),run.version());if(expected==Items.AIR)return 0;int count=0;for(var stack:client.player.getInventory().getNonEquipmentItems())if(!stack.isEmpty()&&stack.getItem()==expected)count+=stack.getCount();return count;}
 }

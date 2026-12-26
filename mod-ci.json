@@ -63,7 +63,11 @@
     "clientFullTest",
     "clientRestartMenuTest",
     "clientCompat1888Test",
-    "clientCompat1888LegacyTest"
+    "clientCompat1888LegacyTest",
+    "clientCompat1132Test",
+    "clientCompat1205Test",
+    "clientCompat263Test",
+    "clientCompatErasTest"
   ],
   "timeouts": {
     "taskSeconds": 600,
@@ -94,6 +98,66 @@
       "tasks": [
         "assemble",
         "clientCompat1888LegacyTest"
+      ],
+      "versions": [
+        "26.4.1"
+      ],
+      "requiresGraphics": true
+    },
+    "COMPAT-1132": {
+      "name": "Minecraft 26.4.1 -> official vanilla 1.13.2 ViaFabricPlus v1_13_2 E2E",
+      "modes": [
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "assemble",
+        "clientCompat1132Test"
+      ],
+      "versions": [
+        "26.4.1"
+      ],
+      "requiresGraphics": true
+    },
+    "COMPAT-1205": {
+      "name": "Minecraft 26.4.1 -> official vanilla 1.20.5 ViaFabricPlus v1_20_5 E2E",
+      "modes": [
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "assemble",
+        "clientCompat1205Test"
+      ],
+      "versions": [
+        "26.4.1"
+      ],
+      "requiresGraphics": true
+    },
+    "COMPAT-263": {
+      "name": "Minecraft 26.4.1 -> official vanilla 26.3 ViaFabricPlus v26_3 E2E",
+      "modes": [
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "assemble",
+        "clientCompat263Test"
+      ],
+      "versions": [
+        "26.4.1"
+      ],
+      "requiresGraphics": true
+    },
+    "COMPAT-ERAS": {
+      "name": "Minecraft 26.4.1 -> official vanilla 1.13.2, 1.20.5 and 26.3 ViaFabricPlus E2E",
+      "modes": [
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "assemble",
+        "clientCompatErasTest"
       ],
       "versions": [
         "26.4.1"

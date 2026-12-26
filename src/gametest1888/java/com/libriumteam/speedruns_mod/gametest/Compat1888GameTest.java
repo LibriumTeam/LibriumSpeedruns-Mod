@@ -54,10 +54,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Opt-in compatibility probe for Minecraft 26.4.1 + Fabric Loader 0.20.1 against the official
- * vanilla Minecraft 1.8.8 dedicated server. The direct run has no VFP on the classpath; the VFP
- * runs append ViaFabricPlus 5.2.2 only to their isolated client test classpath and select
- * protocol 47 through the public VFP API on the client thread.
+ * Opt-in compatibility probe for Minecraft 26.4.1 + Fabric Loader 0.20.1 against controlled
+ * official vanilla dedicated servers. The direct run has no VFP on the classpath; the VFP runs
+ * append ViaFabricPlus 5.2.2 only to their isolated client test classpath and select the
+ * configured protocol through the public VFP API on the client thread.
  */
 public final class Compat1888GameTest implements FabricClientGameTest {
     private static final Logger LOGGER = LoggerFactory.getLogger("speedruns-mod-gametest-1888");
@@ -72,11 +72,16 @@ public final class Compat1888GameTest implements FabricClientGameTest {
         String address = "127.0.0.1:" + legacyPort;
         Path artifactDir = Path.of(System.getProperty("speedruns.test.artifactDir", "build/ci/client-metadata"));
         Path legacyServerJar = Path.of(System.getProperty("speedruns.test.legacyServerJar", ""));
+        String serverVersion = System.getProperty("speedruns.test.legacyServerVersion", "1.8.8");
+        String protocolField = System.getProperty("speedruns.test.vfpProtocolField", "v1_8");
+        int expectedProtocol = Integer.parseInt(System.getProperty("speedruns.test.expectedVfpProtocol", "47"));
+        String serverJavaProperty = System.getProperty("speedruns.test.legacyServerJava", "");
+        Path serverJava = serverJavaProperty.isBlank() ? defaultJavaExecutable() : Path.of(serverJavaProperty);
         GameEvidence evidence = new GameEvidence(suite);
         JsonObject observations = new JsonObject();
         List<String> screenshotNames = new ArrayList<>();
-        Legacy1888Server legacyServer = new Legacy1888Server(legacyServerJar, legacyPort,
-                Path.of(FabricLoader.getInstance().getGameDir().toString(), "legacy-server"));
+        OfficialVanillaServer legacyServer = new OfficialVanillaServer(legacyServerJar, legacyPort,
+                Path.of(FabricLoader.getInstance().getGameDir().toString(), "legacy-server"), serverVersion, serverJava);
         LocalLibriumBackend api = null;
         Throwable failure = null;
         try {
@@ -94,9 +99,13 @@ public final class Compat1888GameTest implements FabricClientGameTest {
             observations.addProperty("apiPort", apiPort);
             observations.addProperty("legacyServerPort", legacyPort);
             observations.addProperty("legacyServerAddress", address);
+            observations.addProperty("serverVersion", serverVersion);
+            observations.addProperty("serverJava", serverJava.toString());
             observations.addProperty("legacyServerJar", legacyServerJar.toString());
             observations.addProperty("legacyServerJarSha1", System.getProperty("speedruns.test.legacyServerSha1", ""));
             observations.addProperty("legacyServerJarSha256", System.getProperty("speedruns.test.legacyServerSha256", ""));
+            observations.addProperty("vfpProtocolField", protocolField);
+            observations.addProperty("expectedVfpProtocol", expectedProtocol);
             observations.addProperty("vfpExpected", expectVfp);
             observations.addProperty("vfpLoaded", FabricLoader.getInstance().isModLoaded("viafabricplus"));
             observations.addProperty("vfpVersion", ClientRuntime.optionalModVersion("viafabricplus"));
@@ -113,7 +122,8 @@ public final class Compat1888GameTest implements FabricClientGameTest {
             evidence.check("COMPAT1888-RUNTIME", "Isolated 26.4.1/Fabric 0.20.1 runtime uses only loopback config and expected VFP presence", () -> {
                 ClientRuntime.requireExpectedRuntime(false);
                 require(apiPort > 0 && legacyPort > 0 && apiPort != legacyPort, "compat1888 requires two unique loopback ports");
-                require(legacyServerJar.toFile().isFile(), "verified vanilla 1.8.8 server jar is missing: " + legacyServerJar);
+                require(legacyServerJar.toFile().isFile(), "verified vanilla " + serverVersion + " server jar is missing: " + legacyServerJar);
+                require(serverJava.toFile().isFile(), "configured vanilla server Java executable is missing: " + serverJava);
                 Path config = FabricLoader.getInstance().getConfigDir().resolve("librium-speedruns.json");
                 require(Files.isRegularFile(config), "isolated loopback config was not prepared at " + config);
                 JsonObject configJson = JsonParser.parseString(Files.readString(config, StandardCharsets.UTF_8)).getAsJsonObject();
@@ -134,21 +144,29 @@ public final class Compat1888GameTest implements FabricClientGameTest {
             });
 
             if (expectVfp) {
-                evidence.check("COMPAT1888-VFP-PROTOCOL-47", "Public ViaFabricPlus API selects protocol 47 (1.8.x) on the client thread", () -> {
+                String protocolCheckId = "COMPAT1888-VFP-PROTOCOL-" + expectedProtocol;
+                evidence.check(protocolCheckId, "Public ViaFabricPlus API selects " + protocolField
+                        + " (protocol " + expectedProtocol + ") for vanilla " + serverVersion + " on the client thread", () -> {
                     JsonObject selected = context.computeOnClient(client -> {
                         try {
-                            return selectVfpProtocol();
+                            return selectVfpProtocol(protocolField);
                         } catch (Exception reflectFailure) {
                             throw new RuntimeException(reflectFailure);
                         }
                     });
                     obs.add("vfpSelectedProtocol", selected);
-                    require(selected.has("protocol") && selected.get("protocol").getAsInt() == 47,
-                            "VFP did not select protocol 47: " + selected);
+                    require(selected.has("field") && protocolField.equals(selected.get("field").getAsString()),
+                            "VFP selected unexpected protocol field: " + selected);
+                    require(selected.has("protocol") && selected.get("protocol").getAsInt() == expectedProtocol,
+                            "VFP did not select protocol " + expectedProtocol + ": " + selected);
+                    require(selected.has("includedVersions")
+                                    && selected.get("includedVersions").toString().contains("\"" + serverVersion + "\""),
+                            "selected VFP protocol does not include server " + serverVersion + ": " + selected);
                 });
             }
 
-            evidence.check("COMPAT1888-SERVER-1888", "Official vanilla 1.8.8 dedicated server starts on loopback", () -> {
+            String serverCheckId = "COMPAT1888-SERVER-" + serverVersion.replace(".", "");
+            evidence.check(serverCheckId, "Official vanilla " + serverVersion + " dedicated server starts on loopback", () -> {
                 legacyServer.start();
                 obs.addProperty("serverDone", true);
                 obs.add("serverStartupLines", legacyServer.startupLines());
@@ -180,6 +198,8 @@ public final class Compat1888GameTest implements FabricClientGameTest {
                 runVfp(context, evidence, backend, service, legacyServer, address, observations, screenshotNames);
             } else if ("legacy-grass".equals(mode)) {
                 runLegacyGrass(context, evidence, backend, service, legacyServer, address, observations, screenshotNames);
+            } else if ("era".equals(mode)) {
+                runEra(context, evidence, backend, service, legacyServer, address, observations, screenshotNames);
             } else {
                 throw new IllegalArgumentException("Unknown compat1888 mode: " + mode);
             }
@@ -209,7 +229,7 @@ public final class Compat1888GameTest implements FabricClientGameTest {
             }
             legacyServer.stop();
             try {
-                Path copiedLog = artifactDir.resolve("server-console-compat1888-" + mode + ".log");
+                Path copiedLog = artifactDir.resolve("server-console-" + suite + ".log");
                 if (legacyServer.logFile != null && Files.isRegularFile(legacyServer.logFile)) {
                     Files.copy(legacyServer.logFile, copiedLog, StandardCopyOption.REPLACE_EXISTING);
                     observations.addProperty("serverLog", copiedLog.getFileName().toString());
@@ -233,7 +253,8 @@ public final class Compat1888GameTest implements FabricClientGameTest {
             observations.addProperty("completed", failure == null);
             observations.addProperty("completedAt", Instant.now().toString());
             try {
-                Files.writeString(artifactDir.resolve("compat1888-" + mode + "-observations.json"),
+                String observationFile = "compat1888-" + ("era".equals(mode) ? suite : mode) + "-observations.json";
+                Files.writeString(artifactDir.resolve(observationFile),
                         new GsonBuilder().setPrettyPrinting().create().toJson(observations), StandardCharsets.UTF_8);
             } catch (IOException writeFailure) {
                 LOGGER.error("Failed to write compat1888 observations", writeFailure);
@@ -243,7 +264,7 @@ public final class Compat1888GameTest implements FabricClientGameTest {
     }
 
     private static void runDirect(ClientGameTestContext context, GameEvidence evidence, LocalLibriumBackend api,
-                                  LibriumService service, Legacy1888Server legacyServer, String address,
+                                  LibriumService service, OfficialVanillaServer legacyServer, String address,
                                   JsonObject observations, List<String> screenshots) {
         AtomicReference<LocalLibriumBackend.Run> runRef = new AtomicReference<>();
         evidence.check("COMPAT1888-DIRECT-CARD", "Librium card loads minecraft:diamond assignment targeted at vanilla 1.8.8", () -> {
@@ -301,7 +322,7 @@ public final class Compat1888GameTest implements FabricClientGameTest {
     }
 
     private static void runVfp(ClientGameTestContext context, GameEvidence evidence, LocalLibriumBackend api,
-                               LibriumService service, Legacy1888Server legacyServer, String address,
+                               LibriumService service, OfficialVanillaServer legacyServer, String address,
                                JsonObject observations, List<String> screenshots) {
         AtomicReference<LocalLibriumBackend.Run> runRef = new AtomicReference<>();
         evidence.check("COMPAT1888-VFP-CARD", "ViaFabricPlus card shows exact minecraft:diamond id and real diamond icon", () -> {
@@ -446,7 +467,7 @@ public final class Compat1888GameTest implements FabricClientGameTest {
 
     private static void runLegacyGrass(ClientGameTestContext context, GameEvidence evidence,
                                        LocalLibriumBackend api, LibriumService service,
-                                       Legacy1888Server legacyServer, String address,
+                                       OfficialVanillaServer legacyServer, String address,
                                        JsonObject observations, List<String> screenshots) {
         final String version = catalogVersion();
         AtomicReference<LocalLibriumBackend.Run> runRef = new AtomicReference<>();
@@ -612,19 +633,180 @@ public final class Compat1888GameTest implements FabricClientGameTest {
         });
     }
 
-    private static JsonObject selectVfpProtocol() throws Exception {
+    private static void runEra(ClientGameTestContext context, GameEvidence evidence, LocalLibriumBackend api,
+                               LibriumService service, OfficialVanillaServer legacyServer, String address,
+                               JsonObject observations, List<String> screenshots) {
+        final String version = catalogVersion();
+        final String targetId = System.getProperty("speedruns.test.targetId", "minecraft:diamond");
+        final String targetName = System.getProperty("speedruns.test.targetName", "Алмаз");
+        final String unrelatedItem = System.getProperty("speedruns.test.unrelatedItemId", "minecraft:dirt");
+        final String suite = System.getProperty("speedruns.test.suite", "compatEra");
+        AtomicReference<LocalLibriumBackend.Run> runRef = new AtomicReference<>();
+        evidence.check("COMPAT-ERA-CARD", "Vanilla " + version + " card shows exact " + targetId + " id and icon", () -> {
+            LocalLibriumBackend.Run run = api.issueModRun(new LocalLibriumBackend.Scenario(
+                    address, targetId, targetName, "Test Survival", version));
+            runRef.set(run);
+            clickLabel(context, "Ваше задание");
+            context.waitForScreen(RunScreen.class);
+            context.waitFor(client -> run.id.equals(service.runId()) && targetId.equals(service.targetId()) && !service.busy, 400);
+            context.waitTicks(5);
+            Item resolved = TargetItem.resolve(targetId, version);
+            require(resolved != Items.AIR && targetId.equals(BuiltInRegistries.ITEM.getKey(resolved).toString()),
+                    "target " + targetId + " on " + version + " resolved to " + BuiltInRegistries.ITEM.getKey(resolved));
+            String displayName = TargetItem.name(targetId, targetName, version).getString();
+            require(!displayName.isBlank(), "target display name is empty for " + targetId);
+            Path screenshot = context.takeScreenshot(suite + "-card");
+            screenshots.add(screenshot.getFileName().toString());
+            context.waitTicks(1);
+            IconPixels pixels = context.computeOnClient(client -> classifyIcon(client, screenshot));
+            require(pixels.teal >= ICON_PIXEL_THRESHOLD,
+                    "target " + targetId + " rendered no teal icon signature: " + pixels);
+            JsonObject card = new JsonObject();
+            card.addProperty("runId", run.id);
+            card.addProperty("serverVersion", version);
+            card.addProperty("targetId", run.targetId);
+            card.addProperty("targetName", run.targetName);
+            card.addProperty("resolvedItemId", BuiltInRegistries.ITEM.getKey(resolved).toString());
+            card.addProperty("displayName", displayName);
+            card.addProperty("screenshot", screenshot.getFileName().toString());
+            card.addProperty("tealPixels", pixels.teal);
+            observations.add("card", card);
+        });
+        evidence.check("COMPAT-ERA-JOIN-START", "Real click joins vanilla " + version
+                + ", server log confirms Player0 and one accepted start", () -> {
+            LocalLibriumBackend.Run run = runRef.get();
+            require(run != null, "era run is missing");
+            clickLabel(context, "Начать и подключиться");
+            context.waitFor(client -> client.player != null && client.level != null, 1_200);
+            context.waitFor(client -> legacyServer.hasLineContaining("Player0 joined the game"), 200);
+            context.waitFor(client -> service.running() && "running".equals(service.runStatus()) && !service.busy, 600);
+            LocalLibriumBackend.Run backendRun = api.currentRun();
+            require(backendRun != null && run.id.equals(backendRun.id) && "running".equals(backendRun.status),
+                    "backend run is not running after real join on " + version);
+            assertEqualsCount(1, eventCalls(api, run.id, "start").size(), "accepted start events");
+            boolean loopbackServer = context.computeOnClient(client -> client.getCurrentServer() != null
+                    && ("127.0.0.1:" + System.getProperty("speedruns.test.legacyPort", "")).equals(client.getCurrentServer().ip));
+            require(loopbackServer, "client is not connected to the isolated " + version + " loopback address");
+            long first = service.elapsedNowMilliseconds();
+            context.waitFor(client -> service.elapsedNowMilliseconds() >= first + 100, 100);
+            require(service.elapsedNowMilliseconds() > first, "timer did not advance after confirmed start");
+            Path screenshot = context.takeScreenshot(suite + "-world-hud");
+            screenshots.add(screenshot.getFileName().toString());
+            JsonObject joined = new JsonObject();
+            joined.addProperty("runId", run.id);
+            joined.addProperty("serverVersion", version);
+            String serverAddress = context.computeOnClient(client -> client.getCurrentServer().ip);
+            joined.addProperty("serverJoinedLine", legacyServer.firstLineContaining("Player0 joined the game"));
+            joined.addProperty("startEvents", eventCalls(api, run.id, "start").size());
+            joined.addProperty("serverAddress", serverAddress);
+            joined.addProperty("screenshot", screenshot.getFileName().toString());
+            observations.add("connectStart", joined);
+        });
+        evidence.check("COMPAT-ERA-UNRELATED", "Unrelated " + unrelatedItem + " does not finish " + targetId + " on " + version, () -> {
+            LocalLibriumBackend.Run run = runRef.get();
+            require(run != null, "era run is missing");
+            legacyServer.send("clear @a");
+            context.waitFor(client -> itemCount(client, targetId) == 0 && itemCount(client, unrelatedItem) == 0, 200);
+            legacyServer.send("give @a " + unrelatedItem + " 1");
+            context.waitFor(client -> itemCount(client, unrelatedItem) >= 1, 300);
+            context.waitTicks(20);
+            JsonObject inventory = context.computeOnClient(Compat1888GameTest::inventorySnapshot);
+            require(inventory.has(unrelatedItem) && inventory.get(unrelatedItem).getAsInt() >= 1,
+                    "unrelated item did not arrive on " + version + ": " + inventory);
+            require(!inventory.has(targetId), "target arrived during unrelated check: " + inventory);
+            assertEqualsCount(0, eventCalls(api, run.id, "finish").size(), "finish requests after unrelated " + unrelatedItem);
+            require(service.running() && "running".equals(api.currentRun().status),
+                    "unrelated item changed active run state on " + version);
+            Path screenshot = context.takeScreenshot(suite + "-negative-unrelated");
+            screenshots.add(screenshot.getFileName().toString());
+            JsonObject negative = new JsonObject();
+            negative.addProperty("serverVersion", version);
+            negative.addProperty("serverCommand", "give @a " + unrelatedItem + " 1");
+            negative.addProperty("unrelatedItemId", unrelatedItem);
+            negative.addProperty("observedUnrelatedInventory", inventory.toString());
+            negative.addProperty("finishEvents", eventCalls(api, run.id, "finish").size());
+            negative.addProperty("runStillRunning", true);
+            negative.addProperty("screenshot", screenshot.getFileName().toString());
+            negative.add("inventory", inventory);
+            observations.add("unrelatedItem", negative);
+        });
+        evidence.check("COMPAT-ERA-FINISH", "Vanilla " + version + " " + targetId
+                + " finishes exactly once with unchanged targetId and visible result", () -> {
+            LocalLibriumBackend.Run run = runRef.get();
+            require(run != null, "era run is missing");
+            long revisionBefore = api.currentRun().revision;
+            int chatBefore = finishChatCount(context);
+            legacyServer.send("give @a " + targetId + " 1");
+            context.waitFor(client -> itemCount(client, targetId) >= 1, 300);
+            context.waitFor(client -> "finished".equals(api.currentRun().status) && service.runId().isEmpty()
+                    && !service.running() && !service.busy, 600);
+            context.waitFor(client -> {
+                String title = hudTitle(client);
+                return title.contains("Предмет получен") || title.contains("Получено");
+            }, 100);
+            List<LocalLibriumBackend.RecordedRequest> finishRequests = eventRequests(api, run.id, "finish");
+            assertEqualsCount(1, eventCalls(api, run.id, "finish").size(), "accepted finish events");
+            require(finishRequests.size() == 1 && finishRequests.get(0).status() == 200,
+                    "expected one successful finish request, got " + finishRequests.size());
+            JsonObject finishBody = JsonParser.parseString(finishRequests.get(0).body()).getAsJsonObject();
+            require(targetId.equals(finishBody.get("targetId").getAsString()),
+                    "finish targetId changed for " + version + ": " + finishBody);
+            LocalLibriumBackend.Run finishedRun = api.currentRun();
+            require(finishedRun != null && run.id.equals(finishedRun.id) && "finished".equals(finishedRun.status),
+                    "backend did not finish exactly this run on " + version);
+            require(finishedRun.revision == revisionBefore + 1, "finish changed revision by wrong amount: "
+                    + revisionBefore + " -> " + finishedRun.revision);
+            int chatAfter = finishChatCount(context);
+            assertEqualsCount(chatBefore + 1, chatAfter, "visible finish chat notification");
+            require(service.runId().isEmpty() && !service.running(), "finished run was not cleared from client state");
+            Path screenshot = context.takeScreenshot(suite + "-finish");
+            screenshots.add(screenshot.getFileName().toString());
+            String visibleTitle = context.computeOnClient(client -> hudTitle(client));
+            String visibleSubtitle = context.computeOnClient(client -> hudSubtitle(client));
+            require(!visibleSubtitle.isBlank(), "finish subtitle is missing for " + targetId);
+            context.waitTicks(30);
+            try { Thread.sleep(150L); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+            context.waitTicks(10);
+            assertEqualsCount(1, eventCalls(api, run.id, "finish").size(), "finish events after waiting");
+            assertEqualsCount(revisionBefore + 1, api.currentRun().revision, "run revision after waiting");
+            Path stable = context.takeScreenshot(suite + "-finish-stable");
+            screenshots.add(stable.getFileName().toString());
+            JsonObject result = new JsonObject();
+            result.addProperty("runId", run.id);
+            result.addProperty("serverVersion", version);
+            result.addProperty("targetId", finishBody.get("targetId").getAsString());
+            result.addProperty("acceptedFinishEvents", eventCalls(api, run.id, "finish").size());
+            result.addProperty("revisionBefore", revisionBefore);
+            result.addProperty("revisionAfter", api.currentRun().revision);
+            result.addProperty("chatEffectsBefore", chatBefore);
+            result.addProperty("chatEffectsAfter", chatAfter);
+            result.addProperty("hudTitle", visibleTitle);
+            result.addProperty("hudSubtitle", visibleSubtitle);
+            result.addProperty("screenshot", screenshot.getFileName().toString());
+            result.addProperty("stableScreenshot", stable.getFileName().toString());
+            observations.add("eraFinish", result);
+        });
+    }
+
+    private static Path defaultJavaExecutable() {
+        return Path.of(System.getProperty("java.home"), "bin",
+                System.getProperty("os.name", "").toLowerCase().contains("win") ? "java.exe" : "java");
+    }
+
+    private static JsonObject selectVfpProtocol(String fieldName) throws Exception {
         JsonObject out = new JsonObject();
         Class<?> vfp = Class.forName("com.viaversion.viafabricplus.ViaFabricPlus");
         Object api = vfp.getMethod("api").invoke(null);
         Class<?> apiIface = Class.forName("com.viaversion.viafabricplus.api.ViaFabricPlusAPI");
         Class<?> protocolVersion = Class.forName("com.viaversion.viaversion.api.protocol.version.ProtocolVersion");
-        Object v1_8 = protocolVersion.getField("v1_8").get(null);
-        // Public API: ViaFabricPlus.api().setTargetVersion(ProtocolVersion.v1_8)
-        apiIface.getMethod("setTargetVersion", protocolVersion).invoke(api, v1_8);
+        Object selectedField = protocolVersion.getField(fieldName).get(null);
+        // Public API: ViaFabricPlus.api().setTargetVersion(ProtocolVersion.<fieldName>)
+        apiIface.getMethod("setTargetVersion", protocolVersion).invoke(api, selectedField);
         Object selected = apiIface.getMethod("targetVersion").invoke(api);
         out.addProperty("apiClass", apiIface.getName());
         out.addProperty("method", "setTargetVersion(ProtocolVersion)");
-        out.addProperty("constant", "ProtocolVersion.v1_8");
+        out.addProperty("field", fieldName);
+        out.addProperty("constant", "ProtocolVersion." + fieldName);
         out.addProperty("protocol", (Integer) protocolVersion.getMethod("getVersion").invoke(selected));
         out.addProperty("name", String.valueOf(protocolVersion.getMethod("getName").invoke(selected)));
         @SuppressWarnings("unchecked")
@@ -775,10 +957,12 @@ public final class Compat1888GameTest implements FabricClientGameTest {
         return array;
     }
 
-    private static final class Legacy1888Server {
+    private static final class OfficialVanillaServer {
         private final Path jar;
         private final int port;
         private final Path runDir;
+        private final String serverVersion;
+        private final Path java;
         private final Path logFile;
         private final List<String> lines = new CopyOnWriteArrayList<>();
         private final AtomicBoolean stopped = new AtomicBoolean(false);
@@ -788,34 +972,42 @@ public final class Compat1888GameTest implements FabricClientGameTest {
         private volatile boolean done;
         private volatile Integer exitCode;
 
-        Legacy1888Server(Path jar, int port, Path runDir) {
+        OfficialVanillaServer(Path jar, int port, Path runDir, String serverVersion, Path java) {
             this.jar = jar;
             this.port = port;
             this.runDir = runDir;
+            this.serverVersion = serverVersion;
+            this.java = java;
             this.logFile = runDir.resolve("server-console.log");
         }
 
         void start() throws Exception {
             Files.createDirectories(runDir);
             Files.writeString(runDir.resolve("eula.txt"), "eula=true\n", StandardCharsets.US_ASCII);
-            Files.writeString(runDir.resolve("server.properties"), String.join("\n", List.of(
+            List<String> properties = new ArrayList<>(List.of(
                     "server-ip=127.0.0.1",
                     "server-port=" + port,
                     "online-mode=false",
+                    "white-list=false",
                     "max-players=4",
-                    "level-name=compat1888-world",
-                    "level-type=FLAT",
-                    "gamemode=0",
-                    "difficulty=0",
+                    "level-name=compat-world",
                     "spawn-protection=0",
                     "enable-rcon=false",
                     "enable-query=false",
-                    "motd=Librium compat1888 official 1.8.8"
-            )) + "\n", StandardCharsets.US_ASCII);
-            Path java = Path.of(System.getProperty("java.home"), "bin",
-                    System.getProperty("os.name", "").toLowerCase().contains("win") ? "java.exe" : "java");
+                    "enforce-secure-profile=false",
+                    "motd=Librium compat official " + serverVersion
+            ));
+            if (serverVersion.startsWith("1.8")) {
+                properties.add("level-type=FLAT");
+                properties.add("gamemode=0");
+                properties.add("difficulty=0");
+            } else {
+                properties.add("gamemode=survival");
+                properties.add("difficulty=peaceful");
+            }
+            Files.writeString(runDir.resolve("server.properties"), String.join("\n", properties) + "\n", StandardCharsets.US_ASCII);
             require(Files.isRegularFile(java), "server java executable is missing: " + java);
-            require(Files.isRegularFile(jar), "official 1.8.8 server jar is missing: " + jar);
+            require(Files.isRegularFile(jar), "official " + serverVersion + " server jar is missing: " + jar);
             ProcessBuilder builder = new ProcessBuilder(java.toString(), "-Xms256M", "-Xmx512M",
                     "-Djava.net.preferIPv4Stack=true", "-jar", jar.toString(), "nogui");
             builder.directory(runDir.toFile());
@@ -845,10 +1037,10 @@ public final class Compat1888GameTest implements FabricClientGameTest {
                 Thread.sleep(100L);
             }
             if (!done) {
-                throw new IllegalStateException("Official 1.8.8 server did not reach Done on loopback port " + port + ". Log: " + logFile);
+                throw new IllegalStateException("Official " + serverVersion + " server did not reach Done on loopback port " + port + ". Log: " + logFile);
             }
-            if (!lines.stream().anyMatch(line -> line.contains("Starting minecraft server version 1.8.8"))) {
-                throw new IllegalStateException("Server startup log did not report vanilla 1.8.8");
+            if (!lines.stream().anyMatch(line -> line.contains("Starting minecraft server version " + serverVersion))) {
+                throw new IllegalStateException("Server startup log did not report vanilla " + serverVersion);
             }
         }
 
@@ -879,7 +1071,8 @@ public final class Compat1888GameTest implements FabricClientGameTest {
             JsonArray out = new JsonArray();
             for (String line : lines) {
                 if (line.contains("Player0") || line.contains("logged in") || line.contains("joined the game")
-                        || line.contains("Given ") || line.contains("Cleared ") || line.contains("Disconnecting")) {
+                        || line.contains("Given ") || line.contains("Gave ")
+                        || line.contains("Cleared ") || line.contains("Disconnecting")) {
                     out.add(line);
                 }
             }

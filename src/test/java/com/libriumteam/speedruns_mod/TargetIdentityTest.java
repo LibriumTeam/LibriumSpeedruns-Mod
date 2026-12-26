@@ -18,7 +18,7 @@ class TargetIdentityTest {
             assertTrue(TargetIdentity.isPreFlatteningStable(version), version);
             assertEquals(GRASS_BLOCK, TargetIdentity.clientItemId(LEGACY_GRASS, version), version);
         }
-        for (String version : List.of("1.7.10", "1.13", "1.13.2", "1.20.1", "26.4.1", "1.12.3")) {
+        for (String version : List.of("1.7.10", "1.13", "1.13.2", "1.20.1", "1.20.5", "26.3", "26.4.1", "1.12.3")) {
             assertFalse(TargetIdentity.isPreFlatteningStable(version), version);
             assertEquals(LEGACY_GRASS, TargetIdentity.clientItemId(LEGACY_GRASS, version), version);
         }
