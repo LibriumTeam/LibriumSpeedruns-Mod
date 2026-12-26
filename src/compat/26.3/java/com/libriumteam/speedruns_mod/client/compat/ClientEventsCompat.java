@@ -11,17 +11,21 @@ import net.minecraft.resources.Identifier;
 public final class ClientEventsCompat {
     private ClientEventsCompat() { }
 
+    public static void onScreenInit(ScreenEvents.AfterInit listener) {
+        ScreenEvents.AFTER_INIT.register(listener);
+    }
+
     @FunctionalInterface
     public interface AfterExtract {
-        void afterExtract(Screen screen, GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta);
+        void afterExtract(Screen screen, UiGraphics graphics, int mouseX, int mouseY, float delta);
     }
 
     public static void onAfterExtract(Screen screen, AfterExtract listener) {
         ScreenEvents.afterExtract(screen).register((ignored, graphics, mouseX, mouseY, delta) ->
-                listener.afterExtract(ignored, graphics, mouseX, mouseY, delta));
+                listener.afterExtract(ignored, new UiGraphics(graphics), mouseX, mouseY, delta));
     }
 
-    public static void addHudBefore(Identifier before, Identifier id, Consumer<GuiGraphicsExtractor> renderer) {
-        HudElementRegistry.attachElementBefore(before, id, (graphics, tracker) -> renderer.accept(graphics));
+    public static void addHudBefore(Identifier before, Identifier id, Consumer<UiGraphics> renderer) {
+        HudElementRegistry.attachElementBefore(before, id, (graphics, tracker) -> renderer.accept(new UiGraphics(graphics)));
     }
 }

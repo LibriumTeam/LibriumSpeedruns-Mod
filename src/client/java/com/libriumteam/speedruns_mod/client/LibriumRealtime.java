@@ -10,13 +10,13 @@ import com.libriumteam.speedruns_mod.RealtimeState;
 import com.libriumteam.speedruns_mod.RealtimeUiPolicy;
 import com.libriumteam.speedruns_mod.RunData;
 import com.libriumteam.speedruns_mod.RunStateOwner;
+import com.libriumteam.speedruns_mod.client.compat.ClientCompat;
+import com.libriumteam.speedruns_mod.client.compat.UiGraphics;
 import com.mojang.blaze3d.platform.InputConstants;
-import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.network.chat.Component;
@@ -86,7 +86,7 @@ public final class LibriumRealtime {
     public void start() {
         if (openKey == null) {
             KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("speedruns-mod", "controls"));
-            openKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.speedruns-mod.open_run", InputConstants.Type.KEYBOARD, InputConstants.KEY_J, category));
+            openKey = ClientCompat.registerKeyMapping(ClientCompat.newKeyMapping("key.speedruns-mod.open_run", InputConstants.KEY_J, category));
         }
         manualStop = false;
         if (service.hasStoredSession()) scheduleConnect(0L, false);
@@ -137,14 +137,14 @@ public final class LibriumRealtime {
     public void tick(Minecraft client) {
         if (openKey != null) {
             while (openKey.consumeClick()) {
-                if (!service.runId().isEmpty() && !(client.gui.screen() instanceof RunScreen)) {
+                if (!service.runId().isEmpty() && !(ClientCompat.screen(client) instanceof RunScreen)) {
                     unread = false; pendingHudNotice = false;
-                    client.gui.setScreen(new RunScreen(client.gui.screen()));
+                    ClientCompat.setScreen(client, new RunScreen(ClientCompat.screen(client)));
                 }
             }
         }
-        if (client.gui.screen() instanceof RunScreen) unread = false;
-        if (client.gui.screen() == null && pendingHudNotice) {
+        if (ClientCompat.screen(client) instanceof RunScreen) unread = false;
+        if (ClientCompat.screen(client) == null && pendingHudNotice) {
             pendingHudNotice = false; unread = true;
             showHud("LibriumHub: новое испытание — нажмите J");
         }
@@ -153,9 +153,9 @@ public final class LibriumRealtime {
         }
     }
 
-    public void renderHud(GuiGraphicsExtractor graphics, Font font) {
+    public void renderHud(UiGraphics graphics, Font font) {
         Minecraft client = Minecraft.getInstance();
-        if (client.player == null || client.level == null || client.gui.screen() != null) return;
+        if (client.player == null || client.level == null || ClientCompat.screen(client) != null) return;
         long now = System.currentTimeMillis();
         if (now < hudUntil && !hudText.isEmpty()) {
             int maxWidth = Math.min(270, Math.max(150, graphics.guiWidth() - 24));
@@ -344,7 +344,7 @@ public final class LibriumRealtime {
         RealtimeUiPolicy.AssignmentReaction reaction = RealtimeUiPolicy.onAssignment(screenContext(client),
                 snapshot.locallyActive() || snapshot.startPending() || snapshot.resetPending() || snapshot.finishPending());
         switch (reaction) {
-            case OPEN_RUN_SCREEN -> { unread = false; pendingHudNotice = false; client.gui.setScreen(new RunScreen(client.gui.screen())); }
+            case OPEN_RUN_SCREEN -> { unread = false; pendingHudNotice = false; ClientCompat.setScreen(client, new RunScreen(ClientCompat.screen(client))); }
             case UPDATE_IN_PLACE -> unread = false;
             case HUD_NOTIFICATION -> { unread = true; showHud("LibriumHub: новое испытание — «" + snapshot.targetName() + "». Нажмите J"); playNoticeSound(client); }
             case STORE_ONLY -> { unread = true; pendingHudNotice = true; }
@@ -373,7 +373,7 @@ public final class LibriumRealtime {
         if (reaction == RealtimeUiPolicy.CommandReaction.REJECT) { sendCommandAck(commandId, "rejected", "RUN_NOT_CURRENT"); return; }
         if (reaction == RealtimeUiPolicy.CommandReaction.OPEN_RUN_SCREEN) {
             unread = false; pendingHudNotice = false;
-            if (!(client.gui.screen() instanceof RunScreen)) client.gui.setScreen(new RunScreen(client.gui.screen()));
+            if (!(ClientCompat.screen(client) instanceof RunScreen)) ClientCompat.setScreen(client, new RunScreen(ClientCompat.screen(client)));
             sendCommandAck(commandId, "opened", null);
         } else {
             unread = true;
@@ -383,7 +383,7 @@ public final class LibriumRealtime {
     }
 
     private static RealtimeUiPolicy.ScreenContext screenContext(Minecraft client) {
-        Screen screen = client.gui.screen();
+        Screen screen = ClientCompat.screen(client);
         if (screen == null) return RealtimeUiPolicy.ScreenContext.GAMEPLAY;
         if (screen instanceof TitleScreen) return RealtimeUiPolicy.ScreenContext.TITLE;
         if (screen instanceof RunScreen) return RealtimeUiPolicy.ScreenContext.RUN_SCREEN;

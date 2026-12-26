@@ -189,7 +189,7 @@ processResources {
 	inputs.property "minecraftVersion", minecraftVersion
 
 	filesMatching("fabric.mod.json") {
-		expand "version": version, "minecraft_version": minecraftVersion
+		expand "version": version, "minecraft_version": minecraftVersion, "java_version": 25
 	}
 }
 

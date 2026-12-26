@@ -34,6 +34,10 @@ public final class ClientRuntime {
     public static String expectedFabricApiVersion() { return expected("speedruns.test.expectedFabricApiVersion"); }
     public static String expectedModMenuVersion() { return expected("speedruns.test.expectedModMenuVersion"); }
     public static String expectedModVersion() { return expected("speedruns.test.expectedModVersion"); }
+    public static int minimumJavaVersion() {
+        String configured = System.getProperty("speedruns.test.minJava", "25").trim();
+        try { return Integer.parseInt(configured); } catch (NumberFormatException invalid) { return 25; }
+    }
 
     public static JsonObject snapshot() {
         JsonObject json = new JsonObject();
@@ -49,6 +53,7 @@ public final class ClientRuntime {
         json.addProperty("modMenuVersion", optionalModVersion("modmenu"));
         json.addProperty("expectedModMenuVersion", expectedModMenuVersion());
         json.addProperty("javaVersion", System.getProperty("java.version"));
+        json.addProperty("minimumJavaVersion", minimumJavaVersion());
         json.addProperty("javaVendor", System.getProperty("java.vendor"));
         json.addProperty("javaVmName", System.getProperty("java.vm.name"));
         json.addProperty("pid", ProcessHandle.current().pid());
@@ -63,7 +68,9 @@ public final class ClientRuntime {
                 "loaded Fabric Loader version " + loaderVersion() + " != expected " + expectedLoaderVersion());
         require(fabricApiVersion().equals(expectedFabricApiVersion()),
                 "loaded Fabric API version " + fabricApiVersion() + " != expected " + expectedFabricApiVersion());
-        require(Runtime.version().feature() >= 25, "Java 25+ is required, running " + System.getProperty("java.version"));
+        int minimumJava = minimumJavaVersion();
+        require(Runtime.version().feature() >= minimumJava,
+                "Java " + minimumJava + "+ is required, running " + System.getProperty("java.version"));
         if (expectModMenu) {
             require(FabricLoader.getInstance().isModLoaded("modmenu"), "Mod Menu is not loaded in the Mod Menu profile");
             require(optionalModVersion("modmenu").equals(expectedModMenuVersion()),

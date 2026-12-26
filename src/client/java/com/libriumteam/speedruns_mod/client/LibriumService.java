@@ -9,6 +9,7 @@ import com.libriumteam.speedruns_mod.IdempotentEventLedger;
 import com.libriumteam.speedruns_mod.RunData;
 import com.libriumteam.speedruns_mod.RunStateOwner;
 import com.libriumteam.speedruns_mod.TargetItemTracker;
+import com.libriumteam.speedruns_mod.client.compat.ClientCompat;
 import com.google.gson.*;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
@@ -31,7 +32,7 @@ public final class LibriumService {
     // Single owner of run Assignment/status/pending/paused plus RunTimer, TargetItemTracker and event/reset IDs.
     private final RunStateOwner runs = new RunStateOwner();
     // Injected by the composition root; automated client runs replace only this OS side effect.
-    private volatile UriBrowser verificationBrowser = com.mojang.blaze3d.Blaze3D::openUri;
+    private volatile UriBrowser verificationBrowser = ClientCompat::openUri;
     private volatile boolean finishQueued;
     private volatile RunStateOwner.Operation queuedFinishOperation;
     private volatile LongConsumer queuedFinishCallback;

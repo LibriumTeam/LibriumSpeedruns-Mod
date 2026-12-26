@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "speedruns-mod-gametest-menu",
+  "version": "1.0.0",
+  "name": "Librium Speedruns native 1.21.11 restart and Mod Menu profile tests",
+  "description": "Isolated restart and Mod Menu profile E2E checks. This test mod is not part of the release JAR.",
+  "environment": "client",
+  "entrypoints": {
+    "fabric-client-gametest": [
+      "com.libriumteam.speedruns_mod.gametestmenu.MenuProfileGameTest"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "${minecraft_version}",
+    "java": ">=${java_version}",
+    "fabric-api": "*",
+    "speedruns-mod": "*",
+    "modmenu": ">=${modmenu_version}"
+  }
+}

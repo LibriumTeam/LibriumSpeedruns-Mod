@@ -10,8 +10,8 @@ public abstract class CompatScreen extends Screen {
 
     @Override public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float delta) {
         super.extractRenderState(g, mx, my, delta);
-        renderScreen(g, mx, my, delta);
+        renderScreen(new UiGraphics(g), mx, my, delta);
     }
 
-    protected abstract void renderScreen(GuiGraphicsExtractor g, int mx, int my, float delta);
+    protected abstract void renderScreen(UiGraphics g, int mx, int my, float delta);
 }

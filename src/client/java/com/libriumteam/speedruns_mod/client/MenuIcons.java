@@ -1,7 +1,7 @@
 package com.libriumteam.speedruns_mod.client;
 
 import com.libriumteam.speedruns_mod.client.compat.GuiCompat;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import com.libriumteam.speedruns_mod.client.compat.UiGraphics;
 import net.minecraft.resources.Identifier;
 
 /** Menu icons are textures so they can be drawn before item components are bound. */
@@ -19,7 +19,7 @@ final class MenuIcons {
         return Identifier.withDefaultNamespace("textures/" + path + ".png");
     }
 
-    static void draw(GuiGraphicsExtractor graphics, Identifier texture, int x, int y) {
+    static void draw(UiGraphics graphics, Identifier texture, int x, int y) {
         GuiCompat.drawTexture(graphics, texture, x, y, 16, 16);
     }
 }

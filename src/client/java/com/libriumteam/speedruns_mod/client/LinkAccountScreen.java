@@ -1,7 +1,8 @@
 package com.libriumteam.speedruns_mod.client;
 
+import com.libriumteam.speedruns_mod.client.compat.ClientCompat;
 import com.libriumteam.speedruns_mod.client.compat.CompatScreen;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import com.libriumteam.speedruns_mod.client.compat.UiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -20,7 +21,7 @@ public class LinkAccountScreen extends CompatScreen {
         copy=addRenderableWidget(Button.builder(Component.literal("Скопировать код"),b->{minecraft.keyboardHandler.setClipboard(s.code());s.message="Код скопирован";}).bounds(x,y+24,220,20).build());
         retry=addRenderableWidget(Button.builder(Component.literal("Получить новый код"),b->s.login()).bounds(x,y+48,220,20).build());
         confirmed=addRenderableWidget(Button.builder(Component.literal("Проверить подтверждение"),b->{
-            if (!s.nickname.isEmpty()) minecraft.gui.setScreen(parent);
+            if (!s.nickname.isEmpty()) ClientCompat.setScreen(minecraft,parent);
             else if (s.hasStoredSession()) s.restoreAccount();
             else s.pollNow();
         }).bounds(x,y+72,220,20).build());
@@ -37,7 +38,7 @@ public class LinkAccountScreen extends CompatScreen {
         confirmed.setMessage(Component.literal(!s.nickname.isEmpty() ? "Готово" : linked ? "Проверить аккаунт" : "Проверить подтверждение"));
     }
     @Override public void tick(){super.tick();updateButtons();}
-    @Override protected void renderScreen(GuiGraphicsExtractor g,int mx,int my,float delta){
+    @Override protected void renderScreen(UiGraphics g,int mx,int my,float delta){
         g.centeredText(font,title,width/2,Math.max(8,y-76),0xffffffff);
         if(!s.hasStoredSession()){
             g.centeredText(font,"Перейдите на сайт и привяжите аккаунт",width/2,y-58,0xffeeeeee);
@@ -54,6 +55,6 @@ public class LinkAccountScreen extends CompatScreen {
         drawIcon(g,confirmed,MenuIcons.LIME_DYE);
         g.centeredText(font,Component.literal(s.message),width/2,height-15,0xffdddddd);
     }
-    private void drawIcon(GuiGraphicsExtractor g,Button button,Identifier texture){int left=Math.max(button.getX()+3,button.getX()+button.getWidth()/2-font.width(button.getMessage())/2-20);MenuIcons.draw(g,texture,left,button.getY()+2);}
-    @Override public void onClose(){if(!s.hasStoredSession())s.cancelLogin();minecraft.gui.setScreen(parent);}
+    private void drawIcon(UiGraphics g,Button button,Identifier texture){int left=Math.max(button.getX()+3,button.getX()+button.getWidth()/2-font.width(button.getMessage())/2-20);MenuIcons.draw(g,texture,left,button.getY()+2);}
+    @Override public void onClose(){if(!s.hasStoredSession())s.cancelLogin();ClientCompat.setScreen(minecraft,parent);}
 }

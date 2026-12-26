@@ -1,10 +1,12 @@
 package com.libriumteam.speedruns_mod.client;
 
 import com.libriumteam.speedruns_mod.RunStateOwner;
+import com.libriumteam.speedruns_mod.client.compat.ClientCompat;
 import com.libriumteam.speedruns_mod.client.compat.CompatScreen;
 import com.libriumteam.speedruns_mod.client.compat.GuiCompat;
+import com.libriumteam.speedruns_mod.client.compat.ItemCompat;
+import com.libriumteam.speedruns_mod.client.compat.UiGraphics;
 import java.util.concurrent.CompletableFuture;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.ConfirmScreen;
@@ -15,8 +17,6 @@ import net.minecraft.client.multiplayer.ServerStatusPinger;
 import net.minecraft.server.network.EventLoopGroupHolder;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
-import net.minecraft.core.Holder;
-import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.ItemStack;
@@ -48,7 +48,7 @@ public class RunScreen extends CompatScreen {
             }
         }).bounds(width/2-110,top+164,220,20).build());
         retry=addRenderableWidget(Button.builder(Component.literal("Обновить задание"),b->{clearServer();s.fetch();}).bounds(width/2-110,top+188,108,20).build());
-        reset=addRenderableWidget(Button.builder(Component.literal("Сбросить"),b->minecraft.gui.setScreen(new ConfirmScreen(yes->{minecraft.gui.setScreen(this);if(yes)s.reset("cancel");},Component.literal("Отменить попытку?"),Component.literal("Время обнулится. Это задание можно начать заново.")))).bounds(width/2+2,top+188,108,20).build());
+        reset=addRenderableWidget(Button.builder(Component.literal("Сбросить"),b->ClientCompat.setScreen(minecraft,new ConfirmScreen(yes->{ClientCompat.setScreen(minecraft,this);if(yes)s.reset("cancel");},Component.literal("Отменить попытку?"),Component.literal("Время обнулится. Это задание можно начать заново.")))).bounds(width/2+2,top+188,108,20).build());
         addRenderableWidget(Button.builder(Component.translatable("gui.back"),b->onClose()).bounds(width/2-110,top+212,220,20).build());
         updateButtons();
     }
@@ -86,7 +86,7 @@ public class RunScreen extends CompatScreen {
     }
     private void clearServer(){server=null;pinger.removeAll();if(icon!=null){icon.close();icon=null;}lastIcon=null;}
     @Override public void removed(){removed=true;clearServer();}
-    @Override protected void renderScreen(GuiGraphicsExtractor g,int mx,int my,float delta){
+    @Override protected void renderScreen(UiGraphics g,int mx,int my,float delta){
         g.centeredText(font,title,width/2,top,0xffffffff);
         var realtime=LibriumRealtime.INSTANCE;
         if(realtime.state()!=com.libriumteam.speedruns_mod.RealtimeState.CONNECTED && s.hasStoredSession()){
@@ -140,14 +140,14 @@ public class RunScreen extends CompatScreen {
         String version=item==Items.AIR?"Предмет отсутствует в этой версии Minecraft":run.status().equals("running")?String.format("Пауза %02d:%02d:%02d • смерть/отмена — сброс",seconds/3600,seconds/60%60,seconds%60):"Смерть или отмена сбрасывают попытку";
         g.centeredText(font,version,width/2,top+124,0xffaaaaaa);
     }
-    private void drawTarget(GuiGraphicsExtractor graphics, net.minecraft.world.item.Item item, int x, int y) {
+    private void drawTarget(UiGraphics graphics, net.minecraft.world.item.Item item, int x, int y) {
         if (item == Items.AIR) {
             // Unknown id or missing in this Minecraft version: keep the barrier icon; the
             // "Предмет отсутствует в этой версии Minecraft" notice is rendered separately.
             MenuIcons.draw(graphics, MenuIcons.BARRIER, x, y);
             return;
         }
-        if (item.builtInRegistryHolder().areComponentsBound()) {
+        if (ItemCompat.areComponentsBound(item)) {
             graphics.item(new ItemStack(item), x, y);
             return;
         }
@@ -156,10 +156,10 @@ public class RunScreen extends CompatScreen {
         // through its own model instead of guessing a PNG name: the model id is the item's
         // registered id and a temporary UI-only stack never touches the global registry.
         Identifier modelId = BuiltInRegistries.ITEM.getKey(item);
-        ItemStack preview = new ItemStack(Holder.direct(item, DataComponentMap.EMPTY));
+        ItemStack preview = ItemCompat.previewStack(item);
         preview.set(DataComponents.ITEM_MODEL, modelId);
         graphics.item(preview, x, y);
     }
 
-    @Override public void onClose(){minecraft.gui.setScreen(parent);}
+    @Override public void onClose(){ClientCompat.setScreen(minecraft,parent);}
 }

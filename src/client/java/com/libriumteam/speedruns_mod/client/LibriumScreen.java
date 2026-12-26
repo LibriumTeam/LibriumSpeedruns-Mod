@@ -1,12 +1,12 @@
 package com.libriumteam.speedruns_mod.client;
 
 import com.libriumteam.speedruns_mod.RunStateOwner;
+import com.libriumteam.speedruns_mod.client.compat.ClientCompat;
 import com.libriumteam.speedruns_mod.client.compat.CompatScreen;
+import com.libriumteam.speedruns_mod.client.compat.UiGraphics;
 import com.libriumteam.speedruns_mod.client.compat.WidgetCompat;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.PlayerFaceExtractor;
 import net.minecraft.world.entity.player.PlayerSkin;
 import java.util.function.Supplier;
 import net.minecraft.client.gui.screens.Screen;
@@ -28,9 +28,9 @@ public class LibriumScreen extends CompatScreen {
         buttonX=width/2-110;buttonY=height/2-48;
         playerSkin=minecraft.getSkinManager().createLookup(minecraft.getGameProfile(), true);
         account=addRenderableWidget(Button.builder(Component.empty(),b->{
-            if (!s.nickname.isEmpty()) minecraft.gui.setScreen(new AccountScreen(this));
+            if (!s.nickname.isEmpty()) ClientCompat.setScreen(minecraft,new AccountScreen(this));
             else if (s.hasStoredSession()) s.restoreAccount();
-            else {minecraft.gui.setScreen(new LinkAccountScreen(this));s.login();}
+            else {ClientCompat.setScreen(minecraft,new LinkAccountScreen(this));s.login();}
         }).bounds(buttonX,buttonY,220,20).build());
         addRenderableWidget(Button.builder(Component.literal("Открыть сайт Librium"),b->openSite(s.site+"/speedruns/start")).bounds(buttonX,buttonY+24,220,20).build());
         taskButton=addRenderableWidget(Button.builder(Component.literal("Ваше задание"),b->openRun(this)).bounds(buttonX,buttonY+48,220,20).build());
@@ -57,7 +57,7 @@ public class LibriumScreen extends CompatScreen {
         RunStateOwner.Snapshot run = s.runSnapshot();
         if (s.busy) return;
         if (!run.locallyActive() && !s.connecting && !run.startPending()) s.fetch();
-        Minecraft.getInstance().gui.setScreen(new RunScreen(parent));
+        ClientCompat.setScreen(Minecraft.getInstance(),new RunScreen(parent));
     }
     public static void connect(Screen parent){
         LibriumService s=LibriumService.INSTANCE;
@@ -71,7 +71,7 @@ public class LibriumScreen extends CompatScreen {
             ServerAddress joined=ServerAddress.parseString(current.ip);
             if(expected.getHost().equalsIgnoreCase(joined.getHost())&&expected.getPort()==joined.getPort()){
                 s.connecting=!s.running();
-                mc.gui.setScreen(null);
+                ClientCompat.setScreen(mc,null);
                 return;
             }
         }
@@ -79,7 +79,7 @@ public class LibriumScreen extends CompatScreen {
         ServerData data=new ServerData("Librium Speedruns",run.address(),ServerData.Type.OTHER);
         ConnectScreen.startConnecting(parent,mc,expected,data,false,null);
     }
-    @Override protected void renderScreen(GuiGraphicsExtractor g,int mx,int my,float delta){
+    @Override protected void renderScreen(UiGraphics g,int mx,int my,float delta){
         g.centeredText(font,title,width/2,Math.max(8,buttonY-42),0xffffffff);
         g.centeredText(font,s.nickname.isEmpty()?"Аккаунт не привязан":"Подключённый аккаунт",width/2,Math.max(20,buttonY-27),0xffdddddd);
         var realtimeState=LibriumRealtime.INSTANCE.state();
@@ -90,14 +90,14 @@ public class LibriumScreen extends CompatScreen {
         };
         if (s.hasStoredSession()) g.centeredText(font,LibriumRealtime.INSTANCE.stateMessage(),width/2,Math.max(32,buttonY-12),realtimeColor);
         if(s.nickname.isEmpty())drawIcon(g,account,MenuIcons.TRIPWIRE_HOOK);
-        else PlayerFaceExtractor.extractRenderState(g,playerSkin.get(),iconX(account),account.getY()+2,16);
+        else ClientCompat.drawPlayerFace(g,playerSkin.get(),iconX(account),account.getY()+2,16);
         drawIcon(g,taskButton,MenuIcons.BLAZE_POWDER);
         RunStateOwner.Snapshot run=s.runSnapshot();
         if(run.hasRun())g.centeredText(font,run.address()+" • "+run.targetName(),width/2,buttonY+122,0xffffdd66);
         g.centeredText(font,Component.literal(s.message),width/2,height-16,0xffdddddd);
     }
     private int iconX(Button button){return Math.max(button.getX()+3,button.getX()+button.getWidth()/2-font.width(button.getMessage())/2-20);}
-    private void drawIcon(GuiGraphicsExtractor g,Button button,Identifier texture){MenuIcons.draw(g,texture,iconX(button),button.getY()+2);}
-    static void openSite(String url){try {com.mojang.blaze3d.Blaze3D.openUri(URI.create(url));} catch(Exception e){LibriumService.INSTANCE.message="Не удалось открыть браузер";}}
-    @Override public void onClose(){minecraft.gui.setScreen(parent);}
+    private void drawIcon(UiGraphics g,Button button,Identifier texture){MenuIcons.draw(g,texture,iconX(button),button.getY()+2);}
+    static void openSite(String url){try {ClientCompat.openUri(URI.create(url));} catch(Exception e){LibriumService.INSTANCE.message="Не удалось открыть браузер";}}
+    @Override public void onClose(){ClientCompat.setScreen(minecraft,parent);}
 }
