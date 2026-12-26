@@ -152,7 +152,9 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
             graphics.text(client.font,line,10,9,s.startFailed?0xffff7777:0xffffffff,true);
             var item=TargetItem.resolve(run.targetId());
             graphics.item(new ItemStack(item==Items.AIR?Items.BARRIER:item),10,23);
-            graphics.text(client.font,client.font.plainSubstrByWidth(s.startFailed?s.message:TargetItem.name(run.targetId(),run.targetName()).getString(),155),30,27,s.startFailed?0xffffaaaa:0xffffdd66,true);
+            // Keep the HTTP status code inside the existing HUD width by dropping only the redundant transport phrase.
+            String detail=s.startFailed?s.message.replace("Сервер ответил: ",""):TargetItem.name(run.targetId(),run.targetName()).getString();
+            graphics.text(client.font,client.font.plainSubstrByWidth(detail,155),30,27,s.startFailed?0xffffaaaa:0xffffdd66,true);
         });
     }
 

@@ -72,7 +72,6 @@ public class LibriumScreen extends Screen {
                 mc.gui.setScreen(null);
                 return;
             }
-            mc.level.disconnect(Component.literal("Librium Speedruns"));
         }
         s.connecting=true;
         ServerData data=new ServerData("Librium Speedruns",run.address(),ServerData.Type.OTHER);

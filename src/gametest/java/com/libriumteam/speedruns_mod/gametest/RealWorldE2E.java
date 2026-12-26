@@ -90,6 +90,7 @@ final class RealWorldE2E {
                 require(context.computeOnClient(client -> client.gui.screen() instanceof DeathScreen && client.player != null && client.player.isDeadOrDying()),
                         "real DeathScreen is not showing the dead player");
                 context.takeScreenshot("e2e-07-death-screen");
+                VisualMatrix.recordBaseline(context, "e2e-07-death-screen");
                 deathRunId.set(freshRunId);
                 JsonObject item = new JsonObject();
                 item.addProperty("oldRunId", oldRunId);

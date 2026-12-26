@@ -58,7 +58,6 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
             smoke(context, evidence);
             runStandardFlow(context, evidence, full);
             if (full) {
-                runFullSuite(context, evidence);
                 captureNoModMenuTitleEvidence(context);
             }
             try {
@@ -167,6 +166,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
                 ButtonInfo newCode = context.computeOnClient(client -> findButton(client.gui.screen(), "Получить новый код", client));
                 require(newCode != null && newCode.visible && newCode.active, "new code request must be available");
                 context.takeScreenshot("e2e-01-code-expired");
+                VisualMatrix.recordBaseline(context, "e2e-01-code-expired");
                 clickLabel(context, "Получить новый код");
                 context.waitFor(client -> api.requests("/mod/auth/device").size() == devicesBefore + 2 && !service.code().isEmpty() && !service.busy, 400);
                 require(!expiredCode.equals(service.code()), "new pairing code was not issued after expiry");
@@ -345,6 +345,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
                 require(eventTypes.stream().allMatch(type -> type.equals("start") || type.equals("heartbeat")), "unexpected transition before gameplay: " + eventTypes);
                 require(eventTypes.size() <= 2, "expected start and at most one immediate heartbeat: " + eventTypes);
                 context.takeScreenshot("06-challenge-hud");
+                VisualMatrix.recordBaseline(context, "06-challenge-hud");
             });
             evidence.check("FLOW-08", "HUD timer advances only after confirmation", () -> {
                 long first = service.elapsedNowMilliseconds();
@@ -535,12 +536,16 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
                 require(service.elapsedNowMilliseconds() == frozenElapsed && frozenElapsed == 0, "timer moved after rejected start: " + frozenElapsed + " -> " + service.elapsedNowMilliseconds());
                 require(service.startFailed, "HUD start-failure state is not set");
                 require(service.message.contains("409") && service.message.contains("Ошибка"), "HUD error message missing server rejection: " + service.message);
+                String hudErrorDetail = service.message.replace("Сервер ответил: ", "");
+                require(context.computeOnClient(client -> client.font.width(hudErrorDetail) <= 155),
+                        "HUD error detail is clipped inside the existing 155px HUD slot: " + hudErrorDetail);
                 List<LocalLibriumBackend.RecordedRequest> eventRequests = api.requests("/mod/runs/" + retryRun.id + "/events");
                 require(eventRequests.size() == eventRequestsBefore + 1, "expected one rejected event request");
                 LocalLibriumBackend.RecordedRequest rejected = eventRequests.get(eventRequests.size() - 1);
                 require(rejected.status() == 409 && rejected.method().equals("POST"), "expected rejected POST start status 409 but was " + rejected.status());
                 require(JsonParser.parseString(rejected.body()).getAsJsonObject().get("type").getAsString().equals("start"), "rejected request was not start");
                 context.takeScreenshot("e2e-06-start-rejected");
+                VisualMatrix.recordBaseline(context, "e2e-06-start-rejected");
 
                 context.runOnClient(client -> client.disconnectFromWorld(Component.literal("Librium GameTest E2E-06 retry")));
                 context.waitFor(client -> client.player == null && client.level == null && client.gui.screen() instanceof JoinMultiplayerScreen, 400);
@@ -624,6 +629,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
                 runRealtimeSuite(context, evidence, api, port);
                 api.relocateToPort(port);
                 prepareRestartSession(context, evidence, api, service, port);
+                VisualMatrix.run(context, evidence, api, service);
             }
         } catch (AssertionError | RuntimeException failure) {
             throw failure;
@@ -728,7 +734,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
         }
     }
 
-    private static void pairViaUi(ClientGameTestContext context, LocalLibriumBackend api, LibriumService service) {
+    static void pairViaUi(ClientGameTestContext context, LocalLibriumBackend api, LibriumService service) {
         ButtonInfo entry = context.computeOnClient(client -> findButton(client.gui.screen(), "Librium Speedruns", client));
         require(entry != null && entry.active, "title entry unavailable for realtime session setup");
         click(context, entry);
@@ -1182,15 +1188,6 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
         } catch (Exception failure) {
             LOGGER.warn("Failed to write realtime observation log", failure);
         }
-    }
-
-    private static void runFullSuite(ClientGameTestContext context, GameEvidence evidence) {
-        evidence.check("VISUAL-BASELINE", "Full visual baseline captures the main menu at 854x480", () -> {
-            context.getInput().resizeWindow(854, 480);
-            context.waitTicks(3);
-            context.takeScreenshot("full-854x480-main-menu");
-            require(context.computeOnClient(client -> client.getWindow().getWidth() > 0), "window disappeared after resize");
-        });
     }
 
     static void click(ClientGameTestContext context, ButtonInfo button) {
