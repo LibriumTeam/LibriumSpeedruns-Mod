@@ -29,7 +29,7 @@
 | 26.3 | 0.20.1 | 0.166.0+26.3 | 21.0.3 | 9.8.2 / 1.19.7 | 25+ (фактически JDK 26.0.1) | Standard 195/195, 114,32 с; QA Full 215/215 сохранён из этапа 3 |
 | 26.4.1 | 0.20.1 | 0.170.1+26.4.1 | 22.0.0-rc.3 | 9.8.2 / 1.19.7 | 25+ (фактически JDK 26.0.1) | Quick 133/133; Standard 195/195, 117,71 с; предварительный Full 215/215, 223,4 с |
 
-Обе версии собираются из общего проекта: параметры `-Pminecraft_version`, `-Pfabric_api_version` и `-Pmodmenu_version` заданы в `mod-ci.json`. Отличаются только тонкие адаптеры клиентского API в `src/compat/<версия>/java`; общий код, ресурсы и тесты остались общими. `fabric.mod.json` продукта и тестовых модов раскрывает точную версию Minecraft соответствующей сборки, а версия продукта берётся из единственного источника `gradle.properties` (сейчас `1.1.0`). GameTest и второй Mod Menu профиль работают в отдельных версионных каталогах `build/run/<версия>/clientGameTest`, `build/run/<версия>/clientGameTestMenu` и `build/run/<версия>/client-metadata`. Фактические версии Minecraft/мода/Loader/Fabric API/Java записываются клиентом в `runtime-<suite>.json`, `restart-menu-observations.json` и `visual-matrix.json`; `GAME-02` независимо сверяет `modVersion` из Fabric metadata, а `WS-02` — `modVersion` из `client.hello` с ожидаемой версией из Gradle system property. Тестовые фикстуры и `client.hello` берут версию Minecraft из запущенного клиента, а не из захардкоженного значения 26.3.
+Обе версии собираются из общего проекта: параметры `-Pminecraft_version`, `-Pfabric_api_version` и `-Pmodmenu_version` заданы в `mod-ci.json`. Отличаются только тонкие адаптеры клиентского API в `src/compat/<версия>/java`; общий код, ресурсы и тесты остались общими. `fabric.mod.json` продукта и тестовых модов раскрывает точную версию Minecraft соответствующей сборки, а версия продукта берётся из единственного источника `gradle.properties` (сейчас `1.2.0`). GameTest и второй Mod Menu профиль работают в отдельных версионных каталогах `build/run/<версия>/clientGameTest`, `build/run/<версия>/clientGameTestMenu` и `build/run/<версия>/client-metadata`. Фактические версии Minecraft/мода/Loader/Fabric API/Java записываются клиентом в `runtime-<suite>.json`, `restart-menu-observations.json` и `visual-matrix.json`; `GAME-02` независимо сверяет `modVersion` из Fabric metadata, а `WS-02` — `modVersion` из `client.hello` с ожидаемой версией из Gradle system property. Тестовые фикстуры и `client.hello` берут версию Minecraft из запущенного клиента, а не из захардкоженного значения 26.3.
 
 Артефакты этапа 4 (`-ReportDir C:/Users/Ndendena/Documents/ChatGPT/DEV/speedruns-release-artifacts/04-compatibility`):
 
@@ -41,7 +41,7 @@
 
 ## Opt-in профиль vanilla control servers (Minecraft 26.4.1 + ViaFabricPlus 5.2.2)
 
-Изолированный клиентский профиль проверяет подключение современного клиента 26.4.1 + Fabric Loader 0.20.1 к официальным vanilla dedicated servers 1.8.8, 1.13.2, 1.20.5 и 26.3 без VFP (отрицательный контроль 1.8.8) и с runtime-only ViaFabricPlus 5.2.2 (протоколы 47 / 404 / 766 / 777). Обычные `Quick`/`Standard`/`Full` задачи VFP не загружают, релизный JAR тестовых классов и VFP не содержит. Для 1.8.8 зависимости скачиваются из официальных URL в `build/compat1888/downloads` (или `-Pspeedruns.compatCacheDir=<existing>`); для 1.13.2/1.20.5/26.3 используются `../speedruns-version-coverage-artifacts/control-jars` с проверкой SHA-1/size по `catalog/mojang-control-versions.json` (пути переопределяются `-Pspeedruns.compatControlDir` и `-Pspeedruns.compatControlManifest`). Запуск только на loopback, тестовые данные и порты уникальны для каждого прогона, серверный процесс останавливается только созданный тестом.
+Изолированный клиентский профиль проверяет подключение современного клиента 26.4.1 + Fabric Loader 0.20.1 к официальным vanilla dedicated servers 1.8.8, 1.13.2, 1.20.5 и 26.3 без VFP (отрицательный контроль 1.8.8) и с runtime-only ViaFabricPlus 5.2.2 (протоколы 47 / 404 / 766 / 777). Обычные `Quick`/`Standard`/`Full` задачи VFP не загружают, релизный JAR тестовых классов и VFP не содержит. Для 1.8.8 зависимости скачиваются из официальных URL в `build/compat1888/downloads` (или `-Pspeedruns.compatCacheDir=<existing>`). Для 1.13.2/1.20.5/26.3 официальные URL, SHA-1, размер и требуемая Java зафиксированы в `gradle/compat-control-servers.json` (не входит в ресурсы релизного JAR); при явном scenario проверенный jar берётся из локального `build/compat-controls` или скачивается туда из официального URL. Внешняя папка по умолчанию не требуется; явные переопределения `-Pspeedruns.compatControlDir=<existing>` и `-Pspeedruns.compatControlManifest=<file>` сохранены. Скачивание выполняется только задачами явной подготовки opt-in профиля; обычная конфигурация и задачи Quick/Standard/Full без такого scenario не обращаются к Mojang. Запуск только на loopback, тестовые данные и порты уникальны для каждого прогона, серверный процесс останавливается только созданный тестом.
 
 ```powershell
 # из Minecraft-Mod-CI; ReportDir опционален
@@ -53,8 +53,8 @@
 .\test.ps1 -Project '<path-to-speedruns-release>' -Mode standard -Version 26.4.1 -Scenario COMPAT-ERAS
 
 # прямой запуск Gradle-задач (нужен JDK 26 и -P аргументы версии 26.4.1)
-./gradlew.bat --no-configuration-cache clientCompat1888DirectTest clientCompat1888VfpTest clientCompat1888LegacyTest
-./gradlew.bat --no-configuration-cache clientCompat1132Test clientCompat1205Test clientCompat263Test
+./gradlew.bat --no-configuration-cache clientCompat1888DirectTest clientCompat1888VfpTest clientCompat1888LegacyTest -Pminecraft_version=26.4.1 -Pfabric_api_version=0.170.1+26.4.1 -Pmodmenu_version=22.0.0-rc.3
+./gradlew.bat --no-configuration-cache clientCompat1132Test clientCompat1205Test clientCompat263Test -Pminecraft_version=26.4.1 -Pfabric_api_version=0.170.1+26.4.1 -Pmodmenu_version=22.0.0-rc.3
 ```
 
 - `COMPAT-1888`: direct control (без VFP → `DisconnectedScreen`), VFP diamond card/start/negative `stone 1 3` → modern `diorite` + finish, и legacy `minecraft:grass` 1.8.8 `2:0` → modern `grass_block` с server `targetId=minecraft:grass`.
@@ -65,7 +65,7 @@
 
 ### Маршруты 26.3 + VFP 5.1.5 и 26.4.1 + ViaProxy 3.5.1
 
-- **26.3 + ViaFabricPlus 5.1.5 → официальный vanilla 1.8.8**: клиент Minecraft `26.3`, Fabric Loader `0.20.1`, Fabric API `0.166.0+26.3`, runtime-only ViaFabricPlus `5.1.5` (client-only; published для 26.3; `ViaFabricPlus-5.1.5.jar`, SHA-256 `a7806768a98ac86ffd573b21d5f04be19da4beb8a17b44b0bbf3e6c61f80d9a6`, URL `https://cdn.modrinth.com/data/rIC2XJV4/versions/ddMWr0Wr/ViaFabricPlus-5.1.5.jar`, метаданные `control-jars/viafabricplus-5.1.5.json`). Публичный API VFP выбирает `ProtocolVersion.v1_8` (protocol 47); сценарий diamond проверяет карточку/ID/иконку, вход в мир 1.8.8, посторонний `stone 1 3` → diorite без finish и один finish diamond; legacy grass 2:0 также проверяется на 26.3. Команды:
+- **26.3 + ViaFabricPlus 5.1.5 → официальный vanilla 1.8.8**: клиент Minecraft `26.3`, Fabric Loader `0.20.1`, Fabric API `0.166.0+26.3`, runtime-only ViaFabricPlus `5.1.5` (client-only; published для 26.3; `ViaFabricPlus-5.1.5.jar`, SHA-256 `a7806768a98ac86ffd573b21d5f04be19da4beb8a17b44b0bbf3e6c61f80d9a6`, URL `https://cdn.modrinth.com/data/rIC2XJV4/versions/ddMWr0Wr/ViaFabricPlus-5.1.5.jar`; по умолчанию скачивается в локальный `build/compat-controls`, явный `-Pspeedruns.compatControlDir` может указать готовый jar/метаданные). Публичный API VFP выбирает `ProtocolVersion.v1_8` (protocol 47); сценарий diamond проверяет карточку/ID/иконку, вход в мир 1.8.8, посторонний `stone 1 3` → diorite без finish и один finish diamond; legacy grass 2:0 также проверяется на 26.3. Команды:
 
 ```powershell
 .\test.ps1 -Project '<path-to-speedruns-release>' -Mode standard -Version 26.3 -Scenario COMPAT-263-VFP
@@ -74,7 +74,7 @@
 # Gradle напрямую: clientCompat263Vfp1515DiamondTest, clientCompat263Vfp1515LegacyTest, clientCompat263Vfp1515Test
 ```
 
-- **26.4.1 без ViaFabricPlus → standalone ViaProxy 3.5.1 → official vanilla 1.8.8**: клиент Minecraft `26.4.1`, Fabric Loader `0.20.1`, Fabric API `0.170.1+26.4.1`, без VFP на classpath; ViaProxy `3.5.1` (`ViaProxy-3.5.1.jar`, SHA-256 `d2e5a69bea90e3b5d9e1c8be182070f9af22b008d1ba2ddae998bd3961be660c`, URL `https://github.com/ViaVersion/ViaProxy/releases/download/v3.5.1/ViaProxy-3.5.1.jar`, метаданные `control-jars/viaproxy-3.5.1.json`) запускается отдельным процессом на loopback:
+- **26.4.1 без ViaFabricPlus → standalone ViaProxy 3.5.1 → official vanilla 1.8.8**: клиент Minecraft `26.4.1`, Fabric Loader `0.20.1`, Fabric API `0.170.1+26.4.1`, без VFP на classpath; ViaProxy `3.5.1` (`ViaProxy-3.5.1.jar`, SHA-256 `d2e5a69bea90e3b5d9e1c8be182070f9af22b008d1ba2ddae998bd3961be660c`, URL `https://github.com/ViaVersion/ViaProxy/releases/download/v3.5.1/ViaProxy-3.5.1.jar`; по умолчанию скачивается в локальный `build/compat-controls`, явный `-Pspeedruns.compatControlDir` может указать готовый jar/метаданные) запускается отдельным процессом на loopback:
 
 ```powershell
 java -jar ViaProxy-3.5.1.jar cli --bind-address 127.0.0.1:<proxyPort> `
@@ -86,6 +86,21 @@ java -jar ViaProxy-3.5.1.jar cli --bind-address 127.0.0.1:<proxyPort> `
 
 - **Модовые серверы**: существующий Standard (`FLOW-06`, `GAME-04`) уже подтверждает нативный Fabric server mixin `ExampleMixin` (`MinecraftServer.loadLevel` → `MixinProbe.markServerLoad`, проверка `MixinProbe.serverLoadObserved()` в `SpeedrunsClientGameTest`). Подходящей уже доступной fixture с обязательным серверным модом/каналом в репозитории нет, поэтому отдельный modpack не создавался; vanilla ViaFabricPlus/ViaProxy не заменяет серверный мод или modded channel, для такой пары потребуется отдельная fixture с одинаковым модом/каналом на клиенте и сервере и фиксация границ модпака.
 - **Известное ограничение VFP 5.2.2**: независимый чистый 1.8.8 VFP-прогон один раз оборвался в `forceSendKeepAlive` с отсутствующим outbound pipeline (повтор 24/24; артефакты `03-grass/codex-clean`). Положительный ViaProxy-маршрут является независимой альтернативной конфигурацией и не объявляет эту причину устранённой.
+
+### Матрица подтверждённых режимов и границы
+
+| Режим | Клиент | Сервер / транспорт | Подтверждённые результаты |
+|---|---|---|---|
+| Нативная сборка 26.3 | Minecraft 26.3, Fabric Loader 0.20.1, Fabric API 0.166.0+26.3; Mod Menu 21.0.3 опционально | Локальный временный Fabric dedicated server | Quick 138/138 (`05-routes`, `06-candidate`); Standard и QA Full подтверждены в принятых отчётах этапов 3–4; релизный JAR 26.3 (1.2.0) |
+| Нативная сборка 26.4.1 | Minecraft 26.4.1, Fabric Loader 0.20.1, Fabric API 0.170.1+26.4.1; Mod Menu 22.0.0-rc.3 опционально | Локальный временный Fabric dedicated server | Quick 138/138 (`05-routes`, `06-candidate`); Standard 200/200 (`04-eras`) и предварительный Full 215/215 (архив этапа 4); релизный JAR 26.4.1 (1.2.0) |
+| Прямой отрицательный контроль | Minecraft 26.4.1 без ViaFabricPlus | Официальный vanilla dedicated server 1.8.8 | Подключение отклоняется (`DisconnectedScreen`), `start` не отправляется; `COMPAT-1888`, `04-eras` |
+| ViaFabricPlus 5.2.2 | Minecraft 26.4.1 + runtime-only ViaFabricPlus 5.2.2 | Официальные vanilla dedicated servers 1.8.8, 1.13.2, 1.20.5, 26.3 | Протоколы 47 / 404 / 766 / 777; `COMPAT-1888` 24/24 и `COMPAT-ERAS` 27/27 (`04-eras`) |
+| ViaFabricPlus 5.1.5 | Minecraft 26.3 + runtime-only ViaFabricPlus 5.1.5 | Официальный vanilla dedicated server 1.8.8 | Protocol 47; diamond и legacy grass 2:0; `COMPAT-263-VFP` 18/18 (`05-routes`) |
+| ViaProxy 3.5.1 | Minecraft 26.4.1 без ViaFabricPlus + standalone ViaProxy 3.5.1 | Официальный vanilla dedicated server 1.8.8 | Frontend/backend только loopback, kick → одна pause → reconnect через Librium UI → тот же `runId` → один finish; `COMPAT-PROXY-1888` 11/11 (`05-routes`) |
+
+Границы репрезентативности: проверены только перечисленные версии и официальные vanilla dedicated servers на loopback с тестовыми данными (`Player0`/`TestRunner`), без production API и реальных аккаунтов; публичные серверы, другие версии и произвольные модпаки не проверялись. Модовый сервер с обязательным серверным модом/каналом не проверялся: Standard подтверждает только нативный Fabric server mixin `ExampleMixin`, для такой пары нужна отдельная fixture; у известных сторонних modpacks статус неподтверждён. ViaFabricPlus и ViaProxy подключаются только в opt-in test-профилях и в релизный JAR не входят.
+
+Наблюдавшийся сбой VFP 5.2.2 (`forceSendKeepAlive`, отсутствующий outbound pipeline; однократный обрыв чистого 1.8.8 прогона, повтор 24/24, `03-grass/codex-clean`) не объявляется устранённым; ViaProxy 3.5.1 — независимая альтернативная конфигурация.
 
 ## Модульные и контрактные тесты — 138
 
@@ -121,7 +136,7 @@ java -jar ViaProxy-3.5.1.jar cli --bind-address 127.0.0.1:<proxyPort> `
 ### Smoke и корректное завершение
 
 - `GAME-01` — окно Minecraft доходит до главного меню; открытое главное меню (`GAME-05`) является предусловием этой проверки.
-- `GAME-02` — Fabric загрузил продуктовый мод; версия из Fabric metadata сверена с Gradle system property `speedruns.test.expectedModVersion` (сейчас `1.1.0`).
+- `GAME-02` — Fabric загрузил продуктовый мод; версия из Fabric metadata сверена с Gradle system property `speedruns.test.expectedModVersion` (сейчас `1.2.0`).
 - `GAME-03` — инициализаторы не прервали запуск, экран остался главным меню.
 - `GAME-04` — клиентский Mixin реально выполнил injection и оставил пассивную метку `MixinProbe`; серверный Mixin отдельно отмечает загрузку временного dedicated server.
 - `GAME-06` — кнопка `Librium Speedruns` видима, активна и целиком находится в GUI-области.

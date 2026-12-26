@@ -1,0 +1,26 @@
+{
+  "Source": "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
+  "Versions": [
+    {
+      "Version": "1.13.2",
+      "Java": 8,
+      "ServerJar": "https://piston-data.mojang.com/v1/objects/3737db93722a9e39eeada7c27e7aca28b144ffa7/server.jar",
+      "ServerSha1": "3737db93722a9e39eeada7c27e7aca28b144ffa7",
+      "ServerBytes": 33835116
+    },
+    {
+      "Version": "1.20.5",
+      "Java": 21,
+      "ServerJar": "https://piston-data.mojang.com/v1/objects/79493072f65e17243fd36a699c9a96b4381feb91/server.jar",
+      "ServerSha1": "79493072f65e17243fd36a699c9a96b4381feb91",
+      "ServerBytes": 51424012
+    },
+    {
+      "Version": "26.3",
+      "Java": 25,
+      "ServerJar": "https://piston-data.mojang.com/v1/objects/33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c/server.jar",
+      "ServerSha1": "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c",
+      "ServerBytes": 62294556
+    }
+  ]
+}

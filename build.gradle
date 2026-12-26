@@ -559,13 +559,17 @@ def prepareCompat1888Artifacts = tasks.register('prepareCompat1888Artifacts') {
 }
 
 // Mojang control-era servers (1.13.2 / 1.20.5 / 26.3) reuse the same isolated client GameTest
-// profile. Server jars are verified against the provided Mojang manifest SHA-1/size; their
-// official URL is used only if a verified jar is absent from the control directory.
-def compatControlManifestFile = file(providers.gradleProperty('speedruns.compatControlManifest')
-        .getOrElse('../speedruns-version-coverage-artifacts/catalog/mojang-control-versions.json'))
-def compatControlDir = file(providers.gradleProperty('speedruns.compatControlDir')
-        .getOrElse('../speedruns-version-coverage-artifacts/control-jars'))
+// profile. Pinned official URLs/SHA-1/size/Java live in gradle/compat-control-servers.json (not
+// in release resources). An optional -Pspeedruns.compatControlDir override may supply existing
+// jars; otherwise verified jars are downloaded into the project build cache only when an opt-in
+// preparation task runs. Ordinary Quick/Standard/Full tasks never touch the network for this.
 def compatControlCacheDir = layout.buildDirectory.dir('compat-controls').get().asFile
+def compatControlManifestOverride = providers.gradleProperty('speedruns.compatControlManifest').orNull
+def compatControlManifestFile = compatControlManifestOverride
+        ? file(compatControlManifestOverride)
+        : file('gradle/compat-control-servers.json')
+def compatControlDirOverride = providers.gradleProperty('speedruns.compatControlDir').orNull
+def compatControlDir = compatControlDirOverride ? file(compatControlDirOverride) : compatControlCacheDir
 def compatManifestVersions = [:]
 if (compatControlManifestFile.isFile()) {
     try {
@@ -684,13 +688,8 @@ def prepareCompat263VfpArtifacts = tasks.register('prepareCompat263VfpArtifacts'
     description = 'Verifies published ViaFabricPlus 5.1.5 and official vanilla 1.8.8 server jars.'
     outputs.upToDateWhen { false }
     doLast {
-        if (!compatVfp1515MetaFile.isFile()) {
-            throw new GradleException("ViaFabricPlus 5.1.5 metadata not found: ${compatVfp1515MetaFile.absolutePath}")
-        }
-        def meta = new groovy.json.JsonSlurper().parse(compatVfp1515MetaFile)
-        def jar = compatFileOrCache.call(new File(compatControlDir, meta.File.toString()))
-        compat1888EnsureArtifact(jar, meta.Url.toString(),
-                [size: ((Number) meta.Size).longValue(), sha256: meta.Sha256.toString().toLowerCase()])
+        compat1888EnsureArtifact(compatVfp1515Jar, compatVfp1515Meta.url,
+                [size: compatVfp1515Meta.size, sha256: compatVfp1515Meta.sha256])
         compat1888EnsureArtifact(compat1888ServerJar, compat1888ServerUrl,
                 [size: compat1888ServerSize, sha1: compat1888ServerSha1, sha256: compat1888ServerSha256])
     }
@@ -700,13 +699,8 @@ def prepareCompatProxyArtifacts = tasks.register('prepareCompatProxyArtifacts') 
     description = 'Verifies ViaProxy 3.5.1 and official vanilla 1.8.8 server jars.'
     outputs.upToDateWhen { false }
     doLast {
-        if (!compatViaProxyMetaFile.isFile()) {
-            throw new GradleException("ViaProxy 3.5.1 metadata not found: ${compatViaProxyMetaFile.absolutePath}")
-        }
-        def meta = new groovy.json.JsonSlurper().parse(compatViaProxyMetaFile)
-        def jar = compatFileOrCache.call(new File(compatControlDir, meta.File.toString()))
-        compat1888EnsureArtifact(jar, meta.Url.toString(),
-                [size: ((Number) meta.Size).longValue(), sha256: meta.Sha256.toString().toLowerCase()])
+        compat1888EnsureArtifact(compatViaProxyJar, compatViaProxyMeta.url,
+                [size: compatViaProxyMeta.size, sha256: compatViaProxyMeta.sha256])
         compat1888EnsureArtifact(compat1888ServerJar, compat1888ServerUrl,
                 [size: compat1888ServerSize, sha1: compat1888ServerSha1, sha256: compat1888ServerSha256])
     }
