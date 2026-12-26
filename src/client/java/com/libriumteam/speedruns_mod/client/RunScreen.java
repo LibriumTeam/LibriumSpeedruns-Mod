@@ -54,7 +54,7 @@ public class RunScreen extends CompatScreen {
         super.tick();updateButtons();pinger.tick();
         long now = System.currentTimeMillis();
         RunStateOwner.Snapshot run=s.runSnapshot();
-        if (!run.hasRun() || !s.hasStoredSession()) assignmentCheckUntil = 0;
+        if (run.hasRun() || !s.hasStoredSession()) assignmentCheckUntil = 0;
         if (now < assignmentCheckUntil && now >= nextAssignmentCheck && !s.busy) {
             nextAssignmentCheck = now + 5_000;
             s.fetch();

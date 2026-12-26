@@ -9,10 +9,8 @@ import com.libriumteam.speedruns_mod.IdempotentEventLedger;
 import com.libriumteam.speedruns_mod.RunData;
 import com.libriumteam.speedruns_mod.RunStateOwner;
 import com.libriumteam.speedruns_mod.TargetItemTracker;
-import com.libriumteam.speedruns_mod.client.compat.ClientCompat;
+import com.libriumteam.speedruns_mod.LibriumPlatform;
 import com.google.gson.*;
-import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.client.Minecraft;
 import java.net.URI;
 import java.nio.file.*;
 import java.time.Duration;
@@ -26,12 +24,14 @@ public final class LibriumService {
     public static final LibriumService INSTANCE = new LibriumService();
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r,"librium-api"); t.setDaemon(true); return t; });
     private final LibriumApiClient apiClient;
-    private final Path file = FabricLoader.getInstance().getConfigDir().resolve("librium-speedruns.json");
+    private final Path file = LibriumPlatform.require().configDir().resolve("librium-speedruns.json");
     private final LibriumConfigStore configStore = new LibriumConfigStore(file);
     // Single owner of run Assignment/status/pending/paused plus RunTimer, TargetItemTracker and event/reset IDs.
-    private final RunStateOwner runs = new RunStateOwner();
+    // The platform target-id mapping is resolved inside RunStateOwner under the same lock as the assignment.
+    private final RunStateOwner runs = new RunStateOwner((targetId, version) ->
+            LibriumPlatform.require().clientItemId(targetId, version));
     // Injected by the composition root; automated client runs replace only this OS side effect.
-    private volatile UriBrowser verificationBrowser = ClientCompat::openUri;
+    private volatile UriBrowser verificationBrowser = uri -> LibriumPlatform.require().openUri(uri);
     private volatile boolean finishQueued;
     private volatile RunStateOwner.Operation queuedFinishOperation;
     private volatile LongConsumer queuedFinishCallback;
@@ -176,7 +176,7 @@ public final class LibriumService {
                 if (e instanceof StaleAuthorizationException || e instanceof StaleRunResultException || e instanceof FinishRetryQueuedException) { /* handled or stale result */ }
                 else {
                     if (e instanceof RemoteApiException error && error.sessionExpired() && hasStoredSession()) {
-                        LibriumRealtime.INSTANCE.onLoggedOut();
+                        LibriumPlatform.require().onLoggedOut();
                         clearLocalSession("Привязка больше не действует. Привяжите аккаунт заново.");
                     } else {
                         message=e instanceof NoActiveRunException ? e.getMessage() : e instanceof java.net.ConnectException ? "Нет связи с сервером Librium" : e instanceof java.net.SocketTimeoutException ? "Сервер Librium не ответил вовремя. Повторите запрос." : e instanceof java.io.IOException ? "Соединение с сервером Librium прервано. Проверьте адрес API и доступность сервера." : "Ошибка: "+e.getMessage();
@@ -240,8 +240,7 @@ public final class LibriumService {
         });
     }
     private void scheduleVerificationPage(long generation) {
-        Minecraft client = Minecraft.getInstance();
-        client.execute(() -> {
+        LibriumPlatform.require().executeOnClientThread(() -> {
             synchronized (sessionLock) {
                 if (!auth.isCurrent(generation) || auth.challenge() == null) return;
             }
@@ -259,6 +258,12 @@ public final class LibriumService {
         String target = site + path + (userCode.matches("[A-F0-9]{8}") ? "?code=" + userCode : "");
         try { verificationBrowser.open(URI.create(target)); }
         catch(Exception e) { message="Откройте "+target+" вручную"; }
+    }
+    /** Opens a Librium page through the same injected browser seam as the device-code flow. */
+    public void openSite(String target) {
+        if (target == null || target.isBlank()) return;
+        try { verificationBrowser.open(URI.create(target)); }
+        catch(Exception e) { message="Не удалось открыть браузер"; }
     }
     public void pollNow() {
         if (busy) return;
@@ -310,7 +315,7 @@ public final class LibriumService {
                     persistSessionLocked();
                 }
                 if (!auth.isCurrent(ticket.generation())) return;
-                LibriumRealtime.INSTANCE.onAuthenticated(); readAccount();
+                LibriumPlatform.require().onAuthenticated(); readAccount();
                 return;
             }
             LibriumAuthManager.PollResult result = switch (status) {
@@ -339,7 +344,7 @@ public final class LibriumService {
             case APPROVED -> { /* handled by doPoll */ }
         }
     }
-    public void logout(){submit(()->{post("/mod/auth/logout",null,true);LibriumRealtime.INSTANCE.onLoggedOut();synchronized(sessionLock){auth.logout();nickname="";runs.clearAll();finishQueued=false;queuedFinishOperation=null;queuedFinishCallback=null;persistSessionLocked();message="Вы вышли";}});}
+    public void logout(){submit(()->{post("/mod/auth/logout",null,true);LibriumPlatform.require().onLoggedOut();synchronized(sessionLock){auth.logout();nickname="";runs.clearAll();finishQueued=false;queuedFinishOperation=null;queuedFinishCallback=null;persistSessionLocked();message="Вы вышли";}});}
     public record RealtimeCredentials(String url,String accessToken,long expiresAt){}
     public record RealtimeFetch(RunStateOwner.Context context, boolean empty, RunData run){}
     public RunStateOwner.Snapshot runSnapshot(){ return runs.snapshot(); }
@@ -438,12 +443,24 @@ public final class LibriumService {
             throw e;
         }});
     }
-    public void beginTargetTracking(int initialInventoryCount){
-        runs.armTargetTracking(initialInventoryCount);
+    public void startTracked(RunStateOwner.Snapshot expected, int initialInventoryCount) {
+        if (busy) return;
+        RunStateOwner.Operation operation;
+        synchronized (sessionLock) {
+            operation = runs.beginTrackedStart(auth.generation(), expected, initialInventoryCount);
+        }
+        if (operation == null) return;
+        showStartPending();
+        sendEventOperation(operation, null);
     }
     /** Inventory observations are accepted even while another network operation is in flight. */
     public TargetItemTracker.Observation observeTarget(int targetInventoryCount){
         return runs.observeTarget(targetInventoryCount);
+    }
+    /** Rejects a count computed from an assignment snapshot that is no longer current. */
+    public TargetItemTracker.Observation observeTarget(RunStateOwner.Snapshot expected, int targetInventoryCount){
+        if (expected == null) return TargetItemTracker.Observation.NONE;
+        return runs.observeTarget(expected.runId(), expected.targetId(), expected.version(), targetInventoryCount);
     }
     public long elapsedNowMilliseconds(){return runs.elapsedMillis();}
     public boolean hasStoredSession(){return auth.hasStoredSession();}
@@ -496,7 +513,7 @@ public final class LibriumService {
             synchronized (sessionLock) { operation = runs.beginEvent(auth.generation(), ledgerType); }
             if (operation == null) return;
             if (ledgerType == IdempotentEventLedger.EventType.START) {
-                startFailed=false; resetNotice=""; message="Подтверждаем запуск забега...";
+                showStartPending();
             }
             sendEventOperation(operation, onFinished);
             return;
@@ -511,6 +528,12 @@ public final class LibriumService {
             return;
         }
         sendEventOperation(operation, onFinished);
+    }
+
+    private void showStartPending() {
+        startFailed = false;
+        resetNotice = "";
+        message = "Подтверждаем запуск забега...";
     }
 
     private void sendEventOperation(RunStateOwner.Operation operation, LongConsumer onFinished) {

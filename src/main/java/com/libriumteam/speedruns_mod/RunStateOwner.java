@@ -1,6 +1,7 @@
 package com.libriumteam.speedruns_mod;
 
 import java.util.Objects;
+import java.util.function.BiFunction;
 import java.util.function.LongSupplier;
 
 /**
@@ -36,6 +37,7 @@ public final class RunStateOwner {
     private final RunTimer timer;
     private final TargetItemTracker tracker;
     private final IdempotentEventLedger ledger;
+    private final BiFunction<String, String, String> targetIdResolver;
     private long taskGeneration;
     private boolean resetPending;
     private boolean finishPending;
@@ -46,14 +48,28 @@ public final class RunStateOwner {
     }
 
     public RunStateOwner(SpeedrunRun run, RunTimer timer, TargetItemTracker tracker, IdempotentEventLedger ledger) {
+        this(run, timer, tracker, ledger, TargetIdentity::clientItemId);
+    }
+
+    public RunStateOwner(SpeedrunRun run, RunTimer timer, TargetItemTracker tracker, IdempotentEventLedger ledger,
+                         BiFunction<String, String, String> targetIdResolver) {
         this.run = Objects.requireNonNull(run, "run");
         this.timer = Objects.requireNonNull(timer, "timer");
         this.tracker = Objects.requireNonNull(tracker, "tracker");
         this.ledger = Objects.requireNonNull(ledger, "ledger");
+        this.targetIdResolver = Objects.requireNonNull(targetIdResolver, "targetIdResolver");
     }
 
     public RunStateOwner(LongSupplier nanoTime) {
         this(new SpeedrunRun(), new RunTimer(nanoTime), new TargetItemTracker(), new IdempotentEventLedger());
+    }
+
+    public RunStateOwner(LongSupplier nanoTime, BiFunction<String, String, String> targetIdResolver) {
+        this(new SpeedrunRun(), new RunTimer(nanoTime), new TargetItemTracker(), new IdempotentEventLedger(), targetIdResolver);
+    }
+
+    public RunStateOwner(BiFunction<String, String, String> targetIdResolver) {
+        this(new SpeedrunRun(), new RunTimer(), new TargetItemTracker(), new IdempotentEventLedger(), targetIdResolver);
     }
 
     public synchronized Snapshot snapshot() {
@@ -90,6 +106,16 @@ public final class RunStateOwner {
         if (previousStatus == SpeedrunRun.Status.ISSUED) timer.beginPending();
         return new Operation(new Context(sessionGeneration, taskGeneration, runId),
                 IdempotentEventLedger.EventType.START, runId, ledger.eventId(IdempotentEventLedger.EventType.START, runId), "");
+    }
+
+    public synchronized Operation beginTrackedStart(long sessionGeneration, Snapshot expected, int initialInventoryCount) {
+        if (expected == null || initialInventoryCount < 0
+                || !matchesAssignment(expected.runId(), expected.targetId(), expected.version())) return null;
+        String clientTargetId = resolveClientTargetId(run.assignment());
+        if (clientTargetId.isEmpty()) return null;
+        Operation operation = beginStart(sessionGeneration);
+        if (operation != null) tracker.arm(operation.runId(), clientTargetId, initialInventoryCount);
+        return operation;
     }
 
     public synchronized Operation beginEvent(long sessionGeneration, IdempotentEventLedger.EventType type) {
@@ -291,14 +317,61 @@ public final class RunStateOwner {
         return true;
     }
 
-    public synchronized void armTargetTracking(int initialInventoryCount) {
+    /**
+     * Arms tracking from the current assignment while holding the state lock. The platform mapping
+     * runs inside the same synchronized section, so a concurrent REST/WS assignment change can
+     * never pair an old client item id with a new run id.
+     */
+    public synchronized boolean armTargetTracking(int initialInventoryCount) {
+        return armCurrentTarget(initialInventoryCount);
+    }
+
+    /**
+     * Arms only if the assignment still matches the snapshot the inventory count was taken from.
+     * A stale UI snapshot is ignored instead of arming a newer run with an old count/target.
+     */
+    public synchronized boolean armTargetTracking(String expectedRunId, String expectedTargetId,
+                                                   String expectedVersion, int initialInventoryCount) {
+        if (!matchesAssignment(expectedRunId, expectedTargetId, expectedVersion)) return false;
+        return armCurrentTarget(initialInventoryCount);
+    }
+
+    private boolean armCurrentTarget(int initialInventoryCount) {
         SpeedrunRun.Assignment a = run.assignment();
-        tracker.arm(a.runId(), TargetIdentity.clientItemId(a.targetId(), a.version()), initialInventoryCount);
+        String clientTargetId = resolveClientTargetId(a);
+        if (a.runId().isEmpty() || clientTargetId.isEmpty() || initialInventoryCount < 0) return false;
+        tracker.arm(a.runId(), clientTargetId, initialInventoryCount);
+        return true;
     }
 
     public synchronized TargetItemTracker.Observation observeTarget(int targetInventoryCount) {
         SpeedrunRun.Assignment a = run.assignment();
-        return tracker.observe(TargetIdentity.clientItemId(a.targetId(), a.version()), targetInventoryCount);
+        return tracker.observe(resolveClientTargetId(a), targetInventoryCount);
+    }
+
+    /**
+     * Inventory observations include a count produced from a UI snapshot. Reject observations
+     * whose snapshot no longer belongs to the current assignment before latching a finish.
+     */
+    public synchronized TargetItemTracker.Observation observeTarget(String expectedRunId, String expectedTargetId,
+                                                                     String expectedVersion, int targetInventoryCount) {
+        if (!matchesAssignment(expectedRunId, expectedTargetId, expectedVersion)) {
+            return TargetItemTracker.Observation.NONE;
+        }
+        SpeedrunRun.Assignment a = run.assignment();
+        return tracker.observe(resolveClientTargetId(a), targetInventoryCount);
+    }
+
+    private boolean matchesAssignment(String expectedRunId, String expectedTargetId, String expectedVersion) {
+        SpeedrunRun.Assignment a = run.assignment();
+        return Objects.equals(expectedRunId, a.runId())
+                && Objects.equals(expectedTargetId, a.targetId())
+                && Objects.equals(expectedVersion, a.version());
+    }
+
+    private String resolveClientTargetId(SpeedrunRun.Assignment assignment) {
+        String resolved = targetIdResolver.apply(assignment.targetId(), assignment.version());
+        return resolved == null ? "" : resolved;
     }
 
     public synchronized void clearAll() {

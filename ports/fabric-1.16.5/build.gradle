@@ -36,8 +36,9 @@ tasks.matching { it.name == 'runClientStandalone' || it.name == 'runClientStanda
 	}
 }
 
-// The JDK WebSocket adapter is Java 11+ only; this legacy port uses NvWebSocketTransport.
+// The JDK WebSocket adapter is Java 11+ only; this legacy port uses the shared Java 8 NvWebSocketTransport.
 sourceSets.main.java.exclude '**/JdkWebSocketTransport.java'
+sourceSets.main.java.srcDir '../../src/legacy/java'
 sourceSets.integrationTest.java.srcDir 'src/integrationTest/java'
 
 configurations {
@@ -188,7 +189,7 @@ jar {
 		include 'com/neovisionaries/**'
 		exclude 'META-INF/**'
 	}
-	from('src/license') {
+	from('../../src/legacy/resources') {
 		into 'META-INF'
 	}
 }

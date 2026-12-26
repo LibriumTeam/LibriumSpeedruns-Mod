@@ -3,6 +3,7 @@ package com.libriumteam.speedruns_mod.client;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.libriumteam.speedruns_mod.JsonCompat;
+import com.libriumteam.speedruns_mod.LibriumPlatform;
 import com.libriumteam.speedruns_mod.RealtimeBackoff;
 import com.libriumteam.speedruns_mod.RealtimeDeduplicator;
 import com.libriumteam.speedruns_mod.RealtimeProtocol;
@@ -11,16 +12,6 @@ import com.libriumteam.speedruns_mod.RealtimeUiPolicy;
 import com.libriumteam.speedruns_mod.RealtimeWebSocketTransport;
 import com.libriumteam.speedruns_mod.RunData;
 import com.libriumteam.speedruns_mod.RunStateOwner;
-import com.libriumteam.speedruns_mod.client.compat.ClientCompat;
-import com.libriumteam.speedruns_mod.client.compat.CompatText;
-import com.libriumteam.speedruns_mod.client.compat.RealtimeTransportCompat;
-import com.libriumteam.speedruns_mod.client.compat.UiGraphics;
-import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.client.KeyMapping;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.gui.screens.TitleScreen;
 
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -34,19 +25,18 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
-/** One process-wide realtime transport shared by every Minecraft screen. */
+/** One process-wide realtime transport shared by every Minecraft screen and loader. */
 public final class LibriumRealtime {
     public static final LibriumRealtime INSTANCE = new LibriumRealtime();
     private static final String STATE_FILE = "librium-speedruns-state.json";
     private static final long HUD_DURATION_MILLIS = 8_000L;
 
-    private final LibriumService service = LibriumService.INSTANCE;
-    private final RealtimeWebSocketTransport transport = RealtimeTransportCompat.create();
+    private volatile LibriumService service;
+    private volatile RealtimeWebSocketTransport transport;
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "librium-realtime-timer"));
     private final ExecutorService network = Executors.newFixedThreadPool(2, r -> daemon(r, "librium-realtime-net"));
     private final RealtimeDeduplicator deduplicator = new RealtimeDeduplicator(256);
     private final AtomicLong syncSerial = new AtomicLong();
-    private final Path stateFile = FabricLoader.getInstance().getConfigDir().resolve(STATE_FILE);
     private final Object connectionLock = new Object();
     private final Object seenLock = new Object();
 
@@ -63,12 +53,43 @@ public final class LibriumRealtime {
     private int reconnectAttempts;
     private boolean forceRefreshNext;
     private boolean everConnected;
-    private KeyMapping openKey;
+    private boolean seenLoaded;
     private String lastNotifiedRunId = "";
     private long lastNotifiedRevision = -1;
 
     private LibriumRealtime() {
-        loadSeenState();
+    }
+
+    private static LibriumPlatform.Adapter platform() {
+        return LibriumPlatform.require();
+    }
+
+    private LibriumService service() {
+        LibriumService current = service;
+        if (current == null) {
+            synchronized (this) {
+                current = service;
+                if (current == null) {
+                    current = LibriumService.INSTANCE;
+                    service = current;
+                }
+            }
+        }
+        return current;
+    }
+
+    private RealtimeWebSocketTransport transport() {
+        RealtimeWebSocketTransport current = transport;
+        if (current == null) {
+            synchronized (this) {
+                current = transport;
+                if (current == null) {
+                    current = platform().createRealtimeTransport();
+                    transport = current;
+                }
+            }
+        }
+        return current;
     }
 
     private static Thread daemon(Runnable runnable, String name) {
@@ -78,11 +99,8 @@ public final class LibriumRealtime {
     }
 
     public void start() {
-        if (openKey == null) {
-            openKey = ClientCompat.registerOpenRunKey();
-        }
         manualStop = false;
-        if (service.hasStoredSession()) scheduleConnect(0L, false);
+        if (service().hasStoredSession()) scheduleConnect(0L, false);
     }
 
     public RealtimeState state() { return state; }
@@ -90,6 +108,17 @@ public final class LibriumRealtime {
     public String stateAction() { return state.action(); }
     public long lastSyncAt() { return lastSyncAt; }
     public boolean hasUnread() { return unread; }
+    public String hudText() { return hudText; }
+    public long hudUntil() { return hudUntil; }
+
+    /** Called by the loader adapter when its own open-run key binding fires. */
+    public void onOpenRunKey() {
+        if (!service().runId().isEmpty() && platform().realtimeScreenContext() != RealtimeUiPolicy.ScreenContext.RUN_SCREEN) {
+            unread = false;
+            pendingHudNotice = false;
+            platform().openRealtimeRunCard();
+        }
+    }
 
     public void onAuthenticated() {
         synchronized (connectionLock) {
@@ -127,42 +156,16 @@ public final class LibriumRealtime {
         if (syncOnly) scheduleSync(); else scheduleConnect(0L, forceRefreshNext);
     }
 
-    public void tick(Minecraft client) {
-        if (openKey != null) {
-            while (openKey.consumeClick()) {
-                if (!service.runId().isEmpty() && !(ClientCompat.screen(client) instanceof RunScreen)) {
-                    unread = false; pendingHudNotice = false;
-                    ClientCompat.setScreen(client, new RunScreen(ClientCompat.screen(client)));
-                }
-            }
-        }
-        if (ClientCompat.screen(client) instanceof RunScreen) unread = false;
-        if (ClientCompat.screen(client) == null && pendingHudNotice) {
-            pendingHudNotice = false; unread = true;
+    public void tick() {
+        RealtimeUiPolicy.ScreenContext context = platform().realtimeScreenContext();
+        if (context == RealtimeUiPolicy.ScreenContext.RUN_SCREEN) unread = false;
+        if (context == RealtimeUiPolicy.ScreenContext.GAMEPLAY && pendingHudNotice) {
+            pendingHudNotice = false;
+            unread = true;
             showHud("LibriumHub: новое испытание — нажмите J");
         }
-        if (!manualStop && !terminal && state == RealtimeState.DISCONNECTED && socket == null && reconnectIdle() && service.hasStoredSession()) {
+        if (!manualStop && !terminal && state == RealtimeState.DISCONNECTED && socket == null && reconnectIdle() && service().hasStoredSession()) {
             scheduleConnect(0L, forceRefreshNext);
-        }
-    }
-
-    public void renderHud(UiGraphics graphics, Font font) {
-        Minecraft client = Minecraft.getInstance();
-        if (client.player == null || client.level == null || ClientCompat.screen(client) != null) return;
-        long now = System.currentTimeMillis();
-        if (now < hudUntil && !hudText.isEmpty()) {
-            int maxWidth = Math.min(270, Math.max(150, graphics.guiWidth() - 24));
-            var lines = font.split(CompatText.literal(hudText), maxWidth - 18);
-            int height = 30 + Math.min(lines.size(), 3) * 10;
-            int left = Math.max(6, graphics.guiWidth() - maxWidth - 6);
-            graphics.fill(left, 6, left + maxWidth, 6 + height, 0xb0000000);
-            graphics.text(font, "LibriumHub", left + 7, 10, 0xffffdd66, true);
-            for (int i = 0; i < Math.min(lines.size(), 3); i++) graphics.text(font, lines.get(i), left + 7, 22 + i * 10, 0xffffffff, true);
-        } else if (unread) {
-            int width = Math.min(150, graphics.guiWidth() - 12);
-            int left = graphics.guiWidth() - width - 6;
-            graphics.fill(left, 6, left + width, 24, 0xb0000000);
-            graphics.text(font, "J • новое задание", left + 8, 11, 0xffffdd66, true);
         }
     }
 
@@ -190,7 +193,7 @@ public final class LibriumRealtime {
         }
         LibriumService.RealtimeCredentials credentials;
         try {
-            credentials = service.realtimeCredentials(forceRefresh);
+            credentials = service().realtimeCredentials(forceRefresh);
         } catch (LibriumService.RemoteApiException error) {
             synchronized (connectionLock) { if (myGeneration != generation) return; }
             if (!error.sessionExpired()) {
@@ -207,7 +210,7 @@ public final class LibriumRealtime {
         synchronized (connectionLock) { if (myGeneration != generation || manualStop || terminal) return; }
         SocketListener listener = new SocketListener(myGeneration, forceRefresh);
         try {
-            transport.connect(URI.create(credentials.url()), credentials.accessToken(), 10_000, listener);
+            transport().connect(URI.create(credentials.url()), credentials.accessToken(), 10_000, listener);
         } catch (RuntimeException error) {
             connectionFailed(myGeneration, error, forceRefresh);
         }
@@ -246,12 +249,16 @@ public final class LibriumRealtime {
     }
 
     private void terminate(RealtimeState next, String message, boolean clearSession) {
+        RealtimeWebSocketTransport.Socket current;
         synchronized (connectionLock) {
             terminal = true; generation++; syncSerial.incrementAndGet(); cancelReconnectLocked();
-            RealtimeWebSocketTransport.Socket current = socket; socket = null; if (current != null) current.abort();
+            current = socket; socket = null;
             state = next; detail = message;
         }
-        if (clearSession) service.clearLocalSession(message);
+        // Persist credential clearing before aborting the socket: if this event arrived on the
+        // transport's reading thread, abort() may interrupt that thread and break file I/O.
+        if (clearSession) service().clearLocalSession(message);
+        if (current != null) current.abort();
     }
 
     private void markConnected() {
@@ -295,10 +302,10 @@ public final class LibriumRealtime {
         long serial = syncSerial.incrementAndGet();
         network.submit(() -> {
             try {
-                LibriumService.RealtimeFetch fetch = service.fetchRealtimeRun();
+                LibriumService.RealtimeFetch fetch = service().fetchRealtimeRun();
                 if (serial != syncSerial.get()) return;
                 lastSyncAt = System.currentTimeMillis();
-                Minecraft.getInstance().execute(() -> { if (serial == syncSerial.get()) applySyncedFetch(fetch); });
+                platform().executeOnClientThread(() -> { if (serial == syncSerial.get()) applySyncedFetch(fetch); });
             } catch (LibriumService.RemoteApiException error) {
                 if (serial != syncSerial.get()) return;
                 if (error.sessionExpired()) {
@@ -320,7 +327,7 @@ public final class LibriumRealtime {
     }
 
     private void applySyncedFetch(LibriumService.RealtimeFetch fetch) {
-        RunStateOwner.ApplyResult result = service.applyRealtimeFetch(fetch);
+        RunStateOwner.ApplyResult result = service().applyRealtimeFetch(fetch);
         if (result == RunStateOwner.ApplyResult.STALE_SESSION) return;
         boolean applied = result == RunStateOwner.ApplyResult.APPLIED || result == RunStateOwner.ApplyResult.CONFIRMED_START || result == RunStateOwner.ApplyResult.UNCHANGED;
         synchronized (connectionLock) { if (!terminal && socket != null) state = RealtimeState.CONNECTED; }
@@ -328,28 +335,32 @@ public final class LibriumRealtime {
         RunData run = fetch.run();
         boolean unseen;
         synchronized (seenLock) {
+            loadSeenStateIfNeeded();
             unseen = RealtimeDeduplicator.revisionIsNew(lastNotifiedRunId, lastNotifiedRevision, run.runId(), run.revision());
             if (unseen) { lastNotifiedRunId = run.runId(); lastNotifiedRevision = run.revision(); saveSeenState(); }
         }
         if (!unseen) return;
-        Minecraft client = Minecraft.getInstance();
-        RunStateOwner.Snapshot snapshot = service.runSnapshot();
-        RealtimeUiPolicy.AssignmentReaction reaction = RealtimeUiPolicy.onAssignment(screenContext(client),
+        RunStateOwner.Snapshot snapshot = service().runSnapshot();
+        RealtimeUiPolicy.AssignmentReaction reaction = RealtimeUiPolicy.onAssignment(platform().realtimeScreenContext(),
                 snapshot.locallyActive() || snapshot.startPending() || snapshot.resetPending() || snapshot.finishPending());
         switch (reaction) {
-            case OPEN_RUN_SCREEN -> { unread = false; pendingHudNotice = false; ClientCompat.setScreen(client, new RunScreen(ClientCompat.screen(client))); }
+            case OPEN_RUN_SCREEN -> { unread = false; pendingHudNotice = false; platform().openRealtimeRunCard(); }
             case UPDATE_IN_PLACE -> unread = false;
-            case HUD_NOTIFICATION -> { unread = true; showHud("LibriumHub: новое испытание — «" + snapshot.targetName() + "». Нажмите J"); playNoticeSound(client); }
+            case HUD_NOTIFICATION -> {
+                unread = true;
+                showHud("LibriumHub: новое испытание — «" + snapshot.targetName() + "». Нажмите J");
+                platform().notifyRealtimeAssignment(hudText);
+            }
             case STORE_ONLY -> { unread = true; pendingHudNotice = true; }
         }
     }
 
     private void refreshBeforeCommand(String commandId, String runId, long commandGeneration) {
         try {
-            LibriumService.RealtimeFetch fetch = service.fetchRealtimeRun();
-            Minecraft.getInstance().execute(() -> {
+            LibriumService.RealtimeFetch fetch = service().fetchRealtimeRun();
+            platform().executeOnClientThread(() -> {
                 if (generation != commandGeneration) return;
-                RunStateOwner.ApplyResult result = service.applyRealtimeFetch(fetch);
+                RunStateOwner.ApplyResult result = service().applyRealtimeFetch(fetch);
                 if (result == RunStateOwner.ApplyResult.STALE_SESSION) { sendCommandAck(commandId, "rejected", "SYNC_FAILED"); return; }
                 completeOpenCommand(commandId, runId);
             });
@@ -359,38 +370,25 @@ public final class LibriumRealtime {
     }
 
     private void completeOpenCommand(String commandId, String runId) {
-        RunStateOwner.Snapshot snapshot = service.runSnapshot();
+        RunStateOwner.Snapshot snapshot = service().runSnapshot();
         boolean hasRun = snapshot.hasRun() && snapshot.runId().equals(runId) && ("issued".equals(snapshot.status()) || "running".equals(snapshot.status()));
-        Minecraft client = Minecraft.getInstance();
-        RealtimeUiPolicy.CommandReaction reaction = RealtimeUiPolicy.onOpenCommand(screenContext(client), hasRun);
+        RealtimeUiPolicy.CommandReaction reaction = RealtimeUiPolicy.onOpenCommand(platform().realtimeScreenContext(), hasRun);
         if (reaction == RealtimeUiPolicy.CommandReaction.REJECT) { sendCommandAck(commandId, "rejected", "RUN_NOT_CURRENT"); return; }
         if (reaction == RealtimeUiPolicy.CommandReaction.OPEN_RUN_SCREEN) {
             unread = false; pendingHudNotice = false;
-            if (!(ClientCompat.screen(client) instanceof RunScreen)) ClientCompat.setScreen(client, new RunScreen(ClientCompat.screen(client)));
+            platform().openRealtimeRunCard();
             sendCommandAck(commandId, "opened", null);
         } else {
             unread = true;
-            showHud("С сайта: открыть испытание — нажмите J"); playNoticeSound(client);
+            showHud("С сайта: открыть испытание — нажмите J");
+            platform().notifyRealtimeAssignment(hudText);
             sendCommandAck(commandId, "notified", null);
         }
-    }
-
-    private static RealtimeUiPolicy.ScreenContext screenContext(Minecraft client) {
-        Screen screen = ClientCompat.screen(client);
-        if (screen == null) return RealtimeUiPolicy.ScreenContext.GAMEPLAY;
-        if (screen instanceof TitleScreen) return RealtimeUiPolicy.ScreenContext.TITLE;
-        if (screen instanceof RunScreen) return RealtimeUiPolicy.ScreenContext.RUN_SCREEN;
-        if (screen instanceof LibriumScreen) return RealtimeUiPolicy.ScreenContext.LIBRIUM_MENU;
-        return RealtimeUiPolicy.ScreenContext.OTHER;
     }
 
     private void showHud(String text) {
         hudText = text;
         hudUntil = System.currentTimeMillis() + HUD_DURATION_MILLIS;
-    }
-
-    private void playNoticeSound(Minecraft client) {
-        UiSound.play(client.getSoundManager(), ClientCompat.noticeSound(), 0.65F);
     }
 
     private void handleSocketClosed(long socketGeneration, int statusCode, String reason) {
@@ -399,7 +397,7 @@ public final class LibriumRealtime {
             socket = null;
             if (manualStop || terminal) return;
             if (statusCode == 4000) { terminal = true; state = RealtimeState.SESSION_SUPERSEDED; detail = state.message(); return; }
-            if (statusCode == 4002) { terminal = true; state = RealtimeState.DEVICE_REVOKED; detail = state.message(); service.clearLocalSession(detail); return; }
+            if (statusCode == 4002) { terminal = true; state = RealtimeState.DEVICE_REVOKED; detail = state.message(); service().clearLocalSession(detail); return; }
             if (statusCode == 4001) { scheduleReconnect(250L, true); return; }
             reconnectAttempts++;
         }
@@ -407,8 +405,13 @@ public final class LibriumRealtime {
         scheduleReconnect(delay, false);
     }
 
+    private Path stateFile() {
+        return platform().configDir().resolve(STATE_FILE);
+    }
+
     private void loadSeenState() {
         try {
+            Path stateFile = stateFile();
             if (!Files.exists(stateFile)) return;
             JsonObject root = JsonCompat.parse(Files.readString(stateFile, StandardCharsets.UTF_8)).getAsJsonObject();
             lastNotifiedRunId = string(root, "lastNotifiedRunId");
@@ -416,8 +419,15 @@ public final class LibriumRealtime {
         } catch (Exception ignored) { lastNotifiedRunId = ""; lastNotifiedRevision = -1; }
     }
 
+    private void loadSeenStateIfNeeded() {
+        if (seenLoaded) return;
+        loadSeenState();
+        seenLoaded = true;
+    }
+
     private void saveSeenState() {
         try {
+            Path stateFile = stateFile();
             Files.createDirectories(stateFile.getParent());
             JsonObject root = new JsonObject(); root.addProperty("lastNotifiedRunId", lastNotifiedRunId); root.addProperty("lastNotifiedRevision", lastNotifiedRevision);
             Files.writeString(stateFile, root.toString(), StandardCharsets.UTF_8);
@@ -448,8 +458,8 @@ public final class LibriumRealtime {
             }
             if (!helloSent) {
                 helloSent = true;
-                String minecraftVersion = modVersion("minecraft");
-                String modVersion = modVersion("speedruns-mod");
+                String minecraftVersion = platform().modVersion("minecraft");
+                String modVersion = platform().modVersion("speedruns-mod");
                 String deviceName = "Minecraft · " + System.getProperty("os.name", "PC");
                 if (deviceName.length() > 64) deviceName = deviceName.substring(0, 64);
                 sendJson(RealtimeProtocol.clientHello(minecraftVersion, modVersion, deviceName));
@@ -481,9 +491,5 @@ public final class LibriumRealtime {
                 handleSocketClosed(socketGeneration, 1006, "transport error");
             }
         }
-    }
-
-    private static String modVersion(String id) {
-        return FabricLoader.getInstance().getModContainer(id).map(container -> container.getMetadata().getVersion().getFriendlyString()).orElse("unknown");
     }
 }

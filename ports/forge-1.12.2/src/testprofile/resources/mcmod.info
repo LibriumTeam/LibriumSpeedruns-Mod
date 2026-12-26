@@ -1,0 +1,10 @@
+[
+  {
+    "modid": "speedruns-test-profile",
+    "name": "Librium Test Profile Driver",
+    "description": "Test-only Forge 1.12.2 UI observation driver; never part of the release JAR.",
+    "version": "1.0.0",
+    "mcversion": "1.12.2",
+    "clientSideOnly": true
+  }
+]

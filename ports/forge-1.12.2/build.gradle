@@ -1,0 +1,843 @@
+import java.security.MessageDigest
+
+buildscript {
+    repositories {
+        maven { url = 'https://maven.minecraftforge.net/' }
+        mavenCentral()
+    }
+    dependencies {
+        classpath "net.minecraftforge.gradle:ForgeGradle:${project.forgegradle_version}"
+    }
+}
+
+apply plugin: 'net.minecraftforge.gradle'
+apply plugin: 'java'
+apply plugin: 'maven-publish'
+apply plugin: 'jacoco'
+
+jacoco {
+    toolVersion = '0.8.15'
+}
+
+def rootProperties = new Properties()
+def rootPropertiesFile = file('../../gradle.properties')
+if (!rootPropertiesFile.isFile()) {
+    throw new GradleException("Repository root gradle.properties is missing: ${rootPropertiesFile}")
+}
+rootPropertiesFile.withInputStream { input -> rootProperties.load(input) }
+def rootModVersion = rootProperties.getProperty('version')
+if (!rootModVersion) {
+    throw new GradleException('Root gradle.properties must define version')
+}
+version = rootModVersion
+group = rootProperties.getProperty('group', 'com.libriumteam.speedruns_mod')
+archivesBaseName = "speedruns-mod-${project.minecraft_version}"
+
+sourceCompatibility = targetCompatibility = compileJava.sourceCompatibility = compileJava.targetCompatibility = '1.8'
+
+def launchRunDir = file("$buildDir/test-profile/run")
+def launchMetadataDir = file("$buildDir/ci/launch-metadata")
+def productClassesDir = file("$buildDir/classes/product")
+def productResourcesDir = file("$buildDir/resources/product")
+def normalRunDir = file('run')
+def testRunnerClassesDir = file("$buildDir/classes/forge-test-runner")
+def unitTestClassesDir = file("$buildDir/classes/forge-test")
+def integrationTestClassesDir = file("$buildDir/classes/forge-integration-test")
+def unitTestReportDir = file("$buildDir/test-results/test")
+def integrationTestReportDir = file("$buildDir/test-results/integrationTest")
+def jacocoDir = file("$buildDir/jacoco")
+def unitTestExecFile = new File(jacocoDir, 'test.exec')
+def integrationTestExecFile = new File(jacocoDir, 'integrationTest.exec')
+
+repositories {
+    // Optional portable local fallback for restricted/offline environments. By default only
+    // the standard Forge Maven and Maven Central repositories are used, and the SHA-256 gate
+    // in verifyLegacyBuildDependencies still applies to the resolved artifacts.
+    def localArtifactSource = System.getenv('SPEEDRUNS_LOCAL_MAVEN')
+    if (localArtifactSource) {
+        def localDir = file(localArtifactSource)
+        if (!localDir.isDirectory()) {
+            throw new GradleException("SPEEDRUNS_LOCAL_MAVEN is not a directory: ${localDir}")
+        }
+        maven { url = localDir.toURI() }
+        flatDir { dirs localDir }
+    }
+    maven { url = 'https://maven.minecraftforge.net/' }
+    mavenCentral()
+}
+
+minecraft {
+    mappings channel: project.mcp_channel.toString(), version: project.mcp_version.toString()
+    runs {
+        client {
+            // Ordinary development client: keeps its own persistent run directory and never
+            // receives the isolated test loopback config or test-only driver mod.
+            workingDirectory normalRunDir
+            property 'forge.logging.markers', 'SCAN,REGISTRIES,REGISTRYDUMP'
+            property 'forge.logging.console.level', 'debug'
+        }
+    }
+}
+
+configurations {
+    javaDowngrader
+    legacyWebSocket
+}
+
+dependencies {
+    minecraft "net.minecraftforge:forge:${project.minecraft_version}-${project.forge_version}"
+    implementation 'com.neovisionaries:nv-websocket-client:2.14'
+    legacyWebSocket('com.neovisionaries:nv-websocket-client:2.14') { transitive = false }
+    javaDowngrader(group: 'xyz.wagyourtail.jvmdowngrader', name: 'jvmdowngrader', version: '2.0.1', classifier: 'all') {
+        transitive = false
+    }
+    testImplementation platform('org.junit:junit-bom:5.13.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+// Product classes live in their own directory. Resources are processed separately so a clean
+// processResources can never delete the downgraded product classes from the merged dev output.
+sourceSets {
+    main {
+        java.srcDirs = []
+        resources.srcDirs = ['src/main/resources', '../../src/main/resources']
+        java.outputDir = productClassesDir
+        output.resourcesDir = productResourcesDir
+    }
+    test {
+        // Shared tests are compiled by compileForgeUnitTests with the build JDK 17+.
+        java.srcDirs = []
+    }
+    integrationTest {
+        // Shared tests are compiled by compileForgeIntegrationTests with the build JDK 17+.
+        java.srcDirs = []
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
+    }
+}
+
+configurations {
+    integrationTestImplementation.extendsFrom testImplementation
+    integrationTestRuntimeOnly.extendsFrom testRuntimeOnly
+}
+
+def expectedDowngraderSha256 = '60a5bd57846fb4be1756fb93e6f63b3d9a63c2759a63e763c44553b086326107'
+def expectedWebSocketSha256 = 'eed0fb6f5ef5db17d087039f1e829cfe827363b2863265258a96f0ed323313b7'
+
+def sha256 = { File file ->
+    MessageDigest.getInstance('SHA-256').digest(file.bytes).collect { String.format('%02x', it) }.join()
+}
+
+def sha1 = { File file ->
+    MessageDigest.getInstance('SHA-1').digest(file.bytes).collect { String.format('%02x', it) }.join()
+}
+
+def isWindows = System.getProperty('os.name').toLowerCase(Locale.ROOT).contains('windows')
+def exe = { File home, String name -> new File(home, 'bin/' + name + (isWindows ? '.exe' : '')) }
+
+def resolveJdkHome = { File home ->
+    if (home == null || !home.isDirectory()) return home
+    if (exe(home, 'javac').isFile()) return home
+    if (home.name.equalsIgnoreCase('jre') && home.parentFile != null && exe(home.parentFile, 'javac').isFile()) return home.parentFile
+    return home
+}
+
+def javaMajorVersion = { File home ->
+    File jdkHome = resolveJdkHome(home)
+    File release = new File(jdkHome, 'release')
+    if (!release.isFile() && jdkHome != null) release = new File(jdkHome.parentFile, 'release')
+    if (release.isFile()) {
+        def matcher = release.text =~ /JAVA_VERSION="([^"]+)"/
+        if (matcher.find()) {
+            def value = matcher.group(1)
+            if (value.startsWith('1.')) return Integer.parseInt(value.substring(2).split('\\.')[0])
+            return Integer.parseInt(value.split('\\.')[0])
+        }
+    }
+    return 0
+}
+
+def findBuildJdk = {
+    def names = ['JAVA_HOME_17_X64', 'JAVA_HOME_21_X64', 'JAVA_HOME_21', 'JAVA_HOME_17', 'SPEEDRUNS_BUILD_JDK_HOME']
+    def candidates = []
+    names.each { name ->
+        def value = System.getenv(name)
+        if (value) candidates << new File(value)
+    }
+    def current = resolveJdkHome(new File(System.getProperty('java.home')))
+    if (javaMajorVersion(current) >= 17) candidates << current
+    for (File candidate : candidates) {
+        candidate = resolveJdkHome(candidate)
+        if (candidate == null || !candidate.isDirectory()) continue
+        File javac = exe(candidate, 'javac')
+        File java = exe(candidate, 'java')
+        if (!javac.isFile() || !java.isFile()) continue
+        if (javaMajorVersion(candidate) >= 17) return candidate
+    }
+    throw new GradleException('A JDK 17+ is required at build time for javac --release 17 and JvmDowngrader; set JAVA_HOME_17_X64 or JAVA_HOME_21_X64 in the process environment')
+}
+
+def findJava8Jdk = {
+    def candidates = []
+    ['JAVA_HOME_8_X64', 'JAVA_HOME_8', 'SPEEDRUNS_JAVA8_HOME', 'JAVA_HOME'].each { name ->
+        def value = System.getenv(name)
+        if (value) candidates << new File(value)
+    }
+    def current = resolveJdkHome(new File(System.getProperty('java.home')))
+    candidates << current
+    for (File candidate : candidates) {
+        candidate = resolveJdkHome(candidate)
+        if (candidate == null || !candidate.isDirectory()) continue
+        if (!exe(candidate, 'java').isFile()) continue
+        if (javaMajorVersion(candidate) == 8) return candidate
+    }
+    throw new GradleException('A Java 8 JRE/JDK is required for the Forge 1.12.2 unit tests and stock client; set JAVA_HOME_8_X64 in the process environment')
+}
+
+def runProcess = { List command, File directory, String label ->
+    ProcessBuilder builder = new ProcessBuilder(command.collect { it.toString() })
+    builder.directory(directory)
+    builder.redirectErrorStream(true)
+    Process process = builder.start()
+    String output = process.inputStream.getText('UTF-8')
+    int exit = process.waitFor()
+    if (exit != 0) {
+        throw new GradleException("${label} failed (exit ${exit}):\n${output}")
+    }
+    return output
+}
+
+def quoteArg = { String value -> '"' + value.replace('\\', '/').replace('"', '\\"') + '"' }
+
+tasks.register('verifyLegacyBuildDependencies') {
+    group = 'verification'
+    description = 'Verifies fixed checksums of the build-time downgrader and the packaged Java 8 WebSocket client.'
+    doLast {
+        def downgrader = configurations.javaDowngrader.singleFile
+        if (sha256(downgrader) != expectedDowngraderSha256) {
+            throw new GradleException("JvmDowngrader 2.0.1-all SHA-256 mismatch: ${downgrader}")
+        }
+        def webSocket = configurations.legacyWebSocket.singleFile
+        if (sha256(webSocket) != expectedWebSocketSha256) {
+            throw new GradleException("nv-websocket-client 2.14 SHA-256 mismatch: ${webSocket}")
+        }
+    }
+}
+
+def generatedVersionDir = file("$buildDir/generated/version")
+tasks.register('generateVersionSource') {
+    inputs.property 'version', project.version
+    outputs.file(new File(generatedVersionDir, 'com/libriumteam/speedruns_mod/LibriumVersion.java'))
+    doLast {
+        File target = new File(generatedVersionDir, 'com/libriumteam/speedruns_mod/LibriumVersion.java')
+        target.parentFile.mkdirs()
+        target.setText("""package com.libriumteam.speedruns_mod;
+
+/** Generated from the repository root gradle.properties; do not edit. */
+public final class LibriumVersion {
+    public static final String VERSION = "${project.version}";
+
+    private LibriumVersion() { }
+}
+""", 'UTF-8')
+    }
+}
+
+tasks.register('compileProduct') {
+    group = 'build'
+    description = 'Compiles the shared Java core with a build JDK 17+, then downgrades product classes to Java 8.'
+    dependsOn tasks.named('verifyLegacyBuildDependencies'), tasks.named('generateVersionSource')
+    doLast {
+        File buildJdk = findBuildJdk()
+        File workDir = file("$buildDir/tmp/product-compile")
+        if (workDir.exists()) workDir.deleteDir()
+        workDir.mkdirs()
+        if (productClassesDir.exists()) productClassesDir.deleteDir()
+        productClassesDir.mkdirs()
+
+        List<File> sources = []
+        fileTree('../../src/main/java').matching {
+            exclude '**/LibriumSpeedrunsMod.java'
+            exclude '**/mixin/**'
+        }.files.each { sources << it }
+        fileTree('src/main/java').matching { include '**/*.java' }.files.each { sources << it }
+        // Shared Java 8 WebSocket implementation used by both the 1.16.5 Fabric port and Forge.
+        fileTree('../../src/legacy/java').matching { include '**/*.java' }.files.each { sources << it }
+        sources << new File(generatedVersionDir, 'com/libriumteam/speedruns_mod/LibriumVersion.java')
+        sources = sources.sort { it.absolutePath }
+        if (sources.isEmpty()) throw new GradleException('No product sources found')
+
+        def classpath = configurations.compileClasspath.asPath
+        File javacArgs = new File(workDir, 'javac.args')
+        List<String> javacLines = [
+                '--release', '17',
+                '-encoding', 'UTF-8',
+                '-d', quoteArg(productClassesDir.absolutePath),
+                '-classpath', quoteArg(classpath)
+        ]
+        sources.each { javacLines << quoteArg(it.absolutePath) }
+        javacArgs.setText(javacLines.join('\n') + '\n', 'UTF-8')
+        runProcess([exe(buildJdk, 'javac').absolutePath, '@' + javacArgs.absolutePath],
+                project.projectDir, 'Product javac --release 17')
+
+        def classFiles = fileTree(productClassesDir) { include '**/*.class' }.files
+        if (classFiles.isEmpty()) throw new GradleException('Product compilation produced no classes')
+
+        File inputJar = new File(workDir, 'input.jar')
+        File downgradedJar = new File(workDir, 'downgraded.jar')
+        File shadedJar = new File(workDir, 'shaded.jar')
+        new java.util.zip.ZipOutputStream(new FileOutputStream(inputJar)).withCloseable { zip ->
+            classFiles.each { File file ->
+                def relative = productClassesDir.toPath().relativize(file.toPath()).toString().replace(File.separatorChar, '/' as char)
+                zip.putNextEntry(new java.util.zip.ZipEntry(relative))
+                zip.write(file.bytes)
+                zip.closeEntry()
+            }
+        }
+
+        def javaExe = exe(buildJdk, 'java').absolutePath
+        def downgraderJar = configurations.javaDowngrader.singleFile
+        def runDowngrader = { List<String> args ->
+            File argsFile = new File(workDir, 'downgrader.args')
+            argsFile.setText(args.collect { quoteArg(it) }.join('\n') + '\n', 'UTF-8')
+            runProcess([javaExe, '@' + argsFile.absolutePath], workDir, 'JvmDowngrader')
+        }
+        runDowngrader(['-cp', downgraderJar.absolutePath, 'xyz.wagyourtail.jvmdg.cli.Main',
+                       'downgrade', '--target', inputJar.absolutePath, downgradedJar.absolutePath,
+                       '--classpath', classpath])
+        runDowngrader(['-cp', downgraderJar.absolutePath, 'xyz.wagyourtail.jvmdg.cli.Main',
+                       'shade', '--prefix', 'com/libriumteam/speedruns_mod/j8',
+                       '--target', downgradedJar.absolutePath, shadedJar.absolutePath])
+
+        productClassesDir.eachFileRecurse { File f -> if (f.isFile() && f.name.endsWith('.class')) f.delete() }
+        new java.util.zip.ZipFile(shadedJar).withCloseable { zip ->
+            zip.entries().each { entry ->
+                if (entry.isDirectory() || !entry.name.endsWith('.class') || entry.name.startsWith('META-INF/')) return
+                File target = new File(productClassesDir, entry.name)
+                target.parentFile.mkdirs()
+                zip.getInputStream(entry).withCloseable { input -> target.bytes = input.bytes }
+            }
+        }
+
+        def tooNew = []
+        fileTree(productClassesDir) { include '**/*.class' }.files.each { File file ->
+            new DataInputStream(new FileInputStream(file)).withCloseable { input ->
+                input.skipBytes(6)
+                int major = input.readUnsignedShort()
+                if (major > 52) tooNew << "${file.name}:${major}"
+            }
+        }
+        if (!tooNew.isEmpty()) throw new GradleException("Product classes above Java 8: ${tooNew.take(10)}")
+
+        logger.lifecycle("Compiled and downgraded ${classFiles.size()} product classes with ${buildJdk.absolutePath} to Java 8")
+    }
+}
+
+// Shared unit/integration tests use records, switch expressions and Java 11+ APIs. Gradle 5.6.4
+// itself stays on Temurin Java 8 for ForgeGradle, while the test sources are compiled and run
+// in a separate build-JDK 17/21 process with the shared JUnit 5.13.4 engine and JaCoCo agent.
+// Explicit scope: only shared Java core/API contract tests run on the build JDK. The real Forge
+// client, vanilla dedicated server and stock Forge E2E profiles always run on Temurin Java 8.
+def runLoggedProcess = { List command, File directory, String label ->
+    ProcessBuilder builder = new ProcessBuilder(command.collect { it.toString() })
+    builder.directory(directory)
+    builder.redirectErrorStream(true)
+    Process process = builder.start()
+    String output = process.inputStream.getText('UTF-8')
+    int exit = process.waitFor()
+    if (output != null && !output.trim().isEmpty()) {
+        output.readLines().each { line -> logger.lifecycle(line) }
+    }
+    if (exit != 0) {
+        throw new GradleException("${label} failed (exit ${exit})")
+    }
+    return output
+}
+
+def compileJavaSet = { String label, List<File> sources, File outputDir, String classpath, File workDir ->
+    if (workDir.exists()) workDir.deleteDir()
+    workDir.mkdirs()
+    if (outputDir.exists()) outputDir.deleteDir()
+    outputDir.mkdirs()
+    if (sources.isEmpty()) throw new GradleException("No ${label} sources found")
+    File buildJdk = findBuildJdk()
+    List<String> lines = [
+            '--release', '17',
+            '-encoding', 'UTF-8',
+            '-d', quoteArg(outputDir.absolutePath),
+            '-classpath', quoteArg(classpath)
+    ]
+    sources.sort { it.absolutePath }.each { lines << quoteArg(it.absolutePath) }
+    File argsFile = new File(workDir, 'javac.args')
+    argsFile.setText(lines.join('\n') + '\n', 'UTF-8')
+    runProcess([exe(buildJdk, 'javac').absolutePath, '@' + argsFile.absolutePath],
+            project.projectDir, "${label} javac --release 17 (build JDK ${javaMajorVersion(buildJdk)})")
+    logger.lifecycle("Compiled ${sources.size()} ${label} sources with build JDK ${javaMajorVersion(buildJdk)} (${buildJdk.absolutePath})")
+}
+
+def runJUnitProcess = { String label, File classesDir, File reportDir, File execFile, FileCollection runtimeClasspath ->
+    File buildJdk = findBuildJdk()
+    if (reportDir.exists()) reportDir.deleteDir()
+    reportDir.mkdirs()
+    if (execFile.exists()) execFile.delete()
+    execFile.parentFile.mkdirs()
+    File agentJar = file("$buildDir/jacoco/agent/jacocoagent.jar")
+    agentJar.parentFile.mkdirs()
+    new java.util.zip.ZipFile(configurations.jacocoAgent.singleFile).withCloseable { jar ->
+        def entry = jar.getEntry('jacocoagent.jar')
+        if (entry == null) throw new GradleException('JaCoCo package lacks the runtime agent')
+        jar.getInputStream(entry).withCloseable { agent -> agentJar.bytes = agent.bytes }
+    }
+    String classpath = [
+            testRunnerClassesDir.absolutePath,
+            classesDir.absolutePath,
+            productClassesDir.absolutePath,
+            productResourcesDir.absolutePath,
+            runtimeClasspath.asPath
+    ].join(File.pathSeparator)
+    List<String> javaArgs = [
+            "-javaagent:${agentJar.absolutePath}=destfile=${execFile.absolutePath},append=false",
+            '-Dfile.encoding=UTF-8',
+            '-cp', classpath,
+            'com.libriumteam.speedruns_mod.testrunner.ForgeJUnitRunner',
+            '--classes', classesDir.absolutePath,
+            '--reports', reportDir.absolutePath,
+            '--label', label
+    ]
+    def scenario = project.findProperty('modCiScenario')
+    if (scenario != null && !scenario.toString().trim().isEmpty()) {
+        javaArgs += ['--include-tag', scenario.toString().trim()]
+    }
+    File workDir = file("$buildDir/tmp/forge-test-run")
+    workDir.mkdirs()
+    File argsFile = new File(workDir, "${label.replaceAll('[^A-Za-z0-9._-]', '-')}.args")
+    argsFile.setText(javaArgs.collect { quoteArg(it) }.join('\n') + '\n', 'UTF-8')
+    logger.lifecycle("Running Forge ${label} JUnit tests in a separate build JDK ${javaMajorVersion(buildJdk)} process (${buildJdk.absolutePath}); " +
+            "scope is shared Java core/API contract tests, while Forge client/dedicated server/stock profiles remain Temurin Java 8")
+    runLoggedProcess([exe(buildJdk, 'java').absolutePath, '@' + argsFile.absolutePath],
+            project.projectDir, "Forge ${label} JUnit runner")
+}
+
+tasks.register('compileForgeTestRunner') {
+    group = 'verification'
+    description = 'Compiles the test-only Forge JUnit XML runner with the build JDK 17+.'
+    outputs.upToDateWhen { false }
+    doLast {
+        List<File> sources = fileTree('testrunner/src') { include '**/*.java' }.files as List<File>
+        compileJavaSet('Forge JUnit runner', sources, testRunnerClassesDir,
+                configurations.testRuntimeClasspath.asPath, file("$buildDir/tmp/forge-test-runner-compile"))
+    }
+}
+
+tasks.register('compileForgeUnitTests') {
+    group = 'verification'
+    description = 'Compiles the shared unit tests with the build JDK 17+ against the Java 8 product classes.'
+    dependsOn tasks.named('compileProduct')
+    outputs.upToDateWhen { false }
+    doLast {
+        List<File> sources = fileTree('../../src/test/java') { include '**/*.java' }.files as List<File>
+        String classpath = productClassesDir.absolutePath + File.pathSeparator + configurations.testCompileClasspath.asPath
+        compileJavaSet('Forge unit test', sources, unitTestClassesDir, classpath, file("$buildDir/tmp/forge-unit-test-compile"))
+    }
+}
+
+tasks.register('compileForgeIntegrationTests') {
+    group = 'verification'
+    description = 'Compiles the shared integration tests with the build JDK 17+ against the Java 8 product classes.'
+    dependsOn tasks.named('compileProduct')
+    outputs.upToDateWhen { false }
+    doLast {
+        List<File> sources = []
+        sources.addAll(fileTree('../../src/integrationTest/java') {
+            include '**/*.java'
+            // ClientRuntime is the Fabric Loader metadata helper; Forge real-client profiles
+            // collect runtime evidence from Forge itself and do not load Fabric classes.
+            exclude '**/ClientRuntime.java'
+        }.files)
+        // Reuse the Java 8 NvWebSocketTransport directed integration tests from the 1.16.5 port.
+        sources.addAll(fileTree('../fabric-1.16.5/src/integrationTest/java') { include '**/*.java' }.files)
+        String classpath = productClassesDir.absolutePath + File.pathSeparator + configurations.integrationTestCompileClasspath.asPath
+        compileJavaSet('Forge integration test', sources, integrationTestClassesDir, classpath, file("$buildDir/tmp/forge-integration-test-compile"))
+    }
+}
+
+def runForgeUnitTests = tasks.register('runForgeUnitTests') {
+    group = 'verification'
+    description = 'Runs the shared unit tests in a separate build JDK 17/21 process with JUnit XML and JaCoCo.'
+    dependsOn tasks.named('compileForgeUnitTests'), tasks.named('compileForgeTestRunner')
+    outputs.upToDateWhen { false }
+    doLast {
+        runJUnitProcess('unit', unitTestClassesDir, unitTestReportDir, unitTestExecFile, configurations.testRuntimeClasspath)
+    }
+}
+
+// Keep the ordinary Gradle task name `test`, but execute it through the explicit build-JDK JUnit
+// runner instead of Gradle 5.6.4's bundled old JUnit Platform launcher on Java 8.
+tasks.named('test') {
+    enabled = false
+    dependsOn runForgeUnitTests
+}
+
+tasks.register('integrationTest') {
+    group = 'verification'
+    description = 'Runs the shared integration tests in a separate build JDK 17/21 process with JUnit XML and JaCoCo.'
+    dependsOn tasks.named('compileForgeIntegrationTests'), tasks.named('compileForgeTestRunner')
+    outputs.upToDateWhen { false }
+    doLast {
+        runJUnitProcess('integration', integrationTestClassesDir, integrationTestReportDir, integrationTestExecFile,
+                configurations.integrationTestRuntimeClasspath)
+    }
+}
+
+jacocoTestReport {
+    dependsOn tasks.named('test'), tasks.named('integrationTest')
+    executionData.setFrom(files(unitTestExecFile, integrationTestExecFile))
+    classDirectories.setFrom(files(productClassesDir))
+    sourceDirectories.setFrom(files('../../src/main/java', 'src/main/java', '../../src/legacy/java'))
+    reports {
+        xml.enabled = true
+        html.enabled = true
+        csv.enabled = false
+    }
+}
+
+processResources {
+    exclude 'fabric.mod.json', '*.mixins.json'
+    inputs.property 'version', project.version
+    inputs.property 'minecraft_version', project.minecraft_version
+    filesMatching('mcmod.info') {
+        expand version: project.version, minecraft_version: project.minecraft_version
+    }
+}
+
+tasks.named('compileJava') { enabled = false }
+
+tasks.named('classes') {
+    dependsOn tasks.named('processResources'), tasks.named('compileProduct')
+}
+
+jar {
+    dependsOn tasks.named('processResources'), tasks.named('compileProduct')
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from productClassesDir
+    from productResourcesDir
+    from({ configurations.legacyWebSocket.collect { zipTree(it) } }) {
+        include 'com/neovisionaries/**'
+        exclude 'META-INF/**'
+    }
+    from('../../src/legacy/resources') {
+        into 'META-INF'
+    }
+    from('../../LICENSE') { rename { "LICENSE_speedruns-mod-${project.minecraft_version}" } }
+    manifest {
+        attributes([
+            'Specification-Title': 'speedruns-mod',
+            'Implementation-Title': project.name,
+            'Implementation-Version': project.version
+        ])
+    }
+}
+
+jar.finalizedBy('reobfJar')
+
+def releaseJar = file("$buildDir/libs/speedruns-mod-${project.minecraft_version}-${project.version}.jar")
+tasks.register('verifyReleaseJar') {
+    group = 'verification'
+    description = 'Audits the final release JAR for test classes, test-only fixtures, metadata and Java 8 bytecode.'
+    doLast {
+        if (!releaseJar.isFile()) throw new GradleException("Release JAR is missing: ${releaseJar}")
+        def entries = []
+        def forbidden = []
+        def tooNew = []
+        int classes = 0
+        int maxMajor = 0
+        def forbiddenPath = ~/(^|\/)(?:testprofile|integration|probe)\//
+        def forbiddenClass = ['LocalLibriumBackend.class', 'LocalRealtimeServer.class', 'SeededLoopbackFixture.class',
+                              'ForgeUiObservationDriver.class', 'RealtimeProfileDriver.class', 'TestProfileFixture.class',
+                              'RealtimeProfileFixture.class', 'RealtimeTestFrontend.class', 'LaunchProbeMod.class']
+        new java.util.zip.ZipFile(releaseJar).withCloseable { zip ->
+            zip.entries().each { entry ->
+                if (entry.isDirectory()) return
+                def name = entry.name
+                entries << name
+                if (name ==~ forbiddenPath || name.endsWith('Test.class') || forbiddenClass.contains(name.substring(name.lastIndexOf('/') + 1))) {
+                    forbidden << name
+                }
+                if (name.endsWith('.class')) {
+                    classes++
+                    new DataInputStream(zip.getInputStream(entry)).withCloseable { input ->
+                        input.skipBytes(6)
+                        int major = input.readUnsignedShort()
+                        if (major > maxMajor) maxMajor = major
+                        if (major > 52) tooNew << "${name}:${major}"
+                    }
+                }
+            }
+            def required = ['mcmod.info',
+                            'com/libriumteam/speedruns_mod/LibriumForgeMod.class',
+                            'com/libriumteam/speedruns_mod/client/forge/ForgeConfigGuiFactory.class',
+                            'com/libriumteam/speedruns_mod/client/LibriumService.class',
+                            'com/libriumteam/speedruns_mod/client/LibriumRealtime.class',
+                            'com/libriumteam/speedruns_mod/client/compat/NvWebSocketTransport.class',
+                            'com/neovisionaries/ws/client/WebSocket.class',
+                            'META-INF/LICENSE-nv-websocket-client.txt']
+            def missing = required.findAll { !entries.contains(it) }
+            def metadata = new String(zip.getInputStream(zip.getEntry('mcmod.info')).bytes, 'UTF-8')
+            def metadataOk = metadata.contains('"modid": "speedruns-mod"') &&
+                    metadata.contains('"version": "' + project.version + '"') &&
+                    metadata.contains('"mcversion": "' + project.minecraft_version + '"')
+            def lines = []
+            lines << "releaseJar=${releaseJar.name}"
+            lines << "bytes=${releaseJar.length()}"
+            lines << "sha256=${sha256(releaseJar)}"
+            lines << "entries=${entries.size()}"
+            lines << "classes=${classes}"
+            lines << "maxClassFileMajor=${maxMajor}"
+            lines << "java8Compatible=${tooNew.isEmpty()}"
+            lines << "forbiddenEntries=${forbidden.size()}"
+            lines << "missingRequiredEntries=${missing.size()}"
+            lines << "metadataChecksPassed=${metadataOk}"
+            if (forbidden) lines << "forbidden=${forbidden.join(',')}"
+            if (missing) lines << "missing=${missing.join(',')}"
+            if (tooNew) lines << "tooNew=${tooNew.take(20).join(',')}"
+            lines << "auditPassed=${forbidden.isEmpty() && missing.isEmpty() && tooNew.isEmpty() && metadataOk}"
+            def report = file("$buildDir/reports/release-jar-audit.txt")
+            report.parentFile.mkdirs()
+            report.text = lines.join('\n') + '\n'
+            logger.lifecycle("Release JAR audit: ${report}")
+            if (!forbidden.isEmpty() || !missing.isEmpty() || !tooNew.isEmpty() || !metadataOk) {
+                throw new GradleException("Release JAR audit failed: forbidden=${forbidden} missing=${missing} tooNew=${tooNew} metadataOk=${metadataOk}")
+            }
+        }
+    }
+}
+
+afterEvaluate {
+    tasks.named('verifyReleaseJar') {
+        dependsOn tasks.named('reobfJar')
+    }
+    tasks.named('assemble') {
+        finalizedBy tasks.named('verifyReleaseJar')
+    }
+}
+
+// Test-only real-client observation profile: the driver lives in a separate, reobfuscated
+// test JAR and is loaded by stock Forge alongside the release JAR. It is never on the
+// ordinary runClient classpath and never included in the release JAR.
+def testProfileDir = file("$buildDir/test-profile")
+def driverClassesDir = file("$testProfileDir/driver-classes")
+def driverJar = file("$testProfileDir/speedruns-test-profile-driver.jar")
+tasks.register('compileTestProfileDriver') {
+    group = 'verification'
+    description = 'Compiles the test-only Forge 1.12.2 UI observation driver with Java 8.'
+    dependsOn tasks.named('compileProduct')
+    outputs.upToDateWhen { false }
+    doLast {
+        File runtimeJdk = resolveJdkHome(new File(System.getProperty('java.home')))
+        if (javaMajorVersion(runtimeJdk) != 8) {
+            throw new GradleException("Gradle JVM must be Java 8 for the Forge 1.12.2 test profile driver; found ${System.getProperty('java.version')}")
+        }
+        if (driverClassesDir.exists()) driverClassesDir.deleteDir()
+        driverClassesDir.mkdirs()
+        List<File> sources = []
+        fileTree('src/testprofile/java') { include '**/*.java' }.files.each { sources << it }
+        if (sources.isEmpty()) throw new GradleException('No test profile driver sources found')
+        File workDir = file("$buildDir/tmp/testprofile-compile")
+        if (workDir.exists()) workDir.deleteDir()
+        workDir.mkdirs()
+        File argsFile = new File(workDir, 'javac.args')
+        List<String> lines = [
+                '-source', '1.8', '-target', '1.8', '-encoding', 'UTF-8',
+                '-d', quoteArg(driverClassesDir.absolutePath),
+                '-classpath', quoteArg(productClassesDir.absolutePath + File.pathSeparator + configurations.compileClasspath.asPath)
+        ]
+        sources.each { lines << quoteArg(it.absolutePath) }
+        argsFile.setText(lines.join('\n') + '\n', 'UTF-8')
+        runProcess([exe(runtimeJdk, 'javac').absolutePath, '@' + argsFile.absolutePath],
+                project.projectDir, 'Test profile driver javac (Java 8)')
+        copy {
+            from('src/testprofile/resources')
+            into driverClassesDir
+        }
+        def tooNew = []
+        fileTree(driverClassesDir) { include '**/*.class' }.files.each { File file ->
+            new DataInputStream(new FileInputStream(file)).withCloseable { input ->
+                input.skipBytes(6)
+                int major = input.readUnsignedShort()
+                if (major > 52) tooNew << "${file.name}:${major}"
+            }
+        }
+        if (!tooNew.isEmpty()) throw new GradleException("Test profile driver classes above Java 8: ${tooNew}")
+    }
+}
+
+tasks.register('testProfileDriverJar') {
+    group = 'verification'
+    description = 'Packages and reobfuscates the test-only Forge 1.12.2 UI observation driver JAR.'
+    dependsOn tasks.named('compileTestProfileDriver'), tasks.named('createMcpToSrg')
+    outputs.upToDateWhen { false }
+    doLast {
+        File runtimeJdk = resolveJdkHome(new File(System.getProperty('java.home')))
+        File workDir = file("$buildDir/tmp/testprofile-jar")
+        if (workDir.exists()) workDir.deleteDir()
+        workDir.mkdirs()
+        File inputJar = new File(workDir, 'driver-mcp.jar')
+        new java.util.zip.ZipOutputStream(new FileOutputStream(inputJar)).withCloseable { zip ->
+            driverClassesDir.eachFileRecurse { File file ->
+                if (!file.isFile()) return
+                def relative = driverClassesDir.toPath().relativize(file.toPath()).toString().replace(File.separatorChar, '/' as char)
+                zip.putNextEntry(new java.util.zip.ZipEntry(relative))
+                zip.write(file.bytes)
+                zip.closeEntry()
+            }
+        }
+        File specialSource = new File(gradle.gradleUserHomeDir,
+                'caches/forge_gradle/maven_downloader/net/md-5/SpecialSource/1.8.3/SpecialSource-1.8.3-shaded.jar')
+        if (!specialSource.isFile()) {
+            throw new GradleException("SpecialSource 1.8.3 is missing from the ForgeGradle cache: ${specialSource}")
+        }
+        File srg = file("$buildDir/createMcpToSrg/output.tsrg")
+        if (!srg.isFile()) throw new GradleException("MCP->SRG mapping is missing: ${srg}")
+        // SpecialSource must see the converted driver sources plus the mapped Forge/vanilla
+        // hierarchy while remapping; -jar alone loses inherited MCP field mappings.
+        def reobfClasspath = [
+                specialSource.absolutePath,
+                inputJar.absolutePath,
+                configurations.compileClasspath.asPath,
+                productClassesDir.absolutePath
+        ].join(File.pathSeparator)
+        runProcess([exe(runtimeJdk, 'java').absolutePath, '-cp', reobfClasspath,
+                    'net.md_5.specialsource.SpecialSource',
+                    '--in-jar', inputJar.absolutePath, '--out-jar', driverJar.absolutePath,
+                    '--srg-in', srg.absolutePath, '--live'],
+                project.projectDir, 'Test profile driver reobfuscation')
+    }
+}
+
+tasks.register('prepareTestProfile') {
+    group = 'verification'
+    description = 'Stages an isolated test run dir with the reobf product JAR and test-only driver.'
+    dependsOn tasks.named('assemble'), tasks.named('testProfileDriverJar')
+    doLast {
+        if (launchRunDir.exists() && !launchRunDir.deleteDir()) {
+            throw new GradleException("Cannot clear isolated test profile run directory: ${launchRunDir}")
+        }
+        launchRunDir.mkdirs()
+        new File(launchRunDir, 'config').mkdirs()
+        new File(launchRunDir, 'mods').mkdirs()
+        new File(launchRunDir, 'options.txt').text = [
+                'version:1343',
+                'guiScale:2',
+                'renderDistance:4',
+                'particles:2',
+                'fullscreen:false',
+                'realmsNotifications:false',
+                'skipMultiplayerWarning:true',
+                'soundCategory_master:0.0',
+                'soundCategory_music:0.0',
+                'soundCategory_record:0.0',
+                'soundCategory_weather:0.0',
+                'soundCategory_block:0.0',
+                'soundCategory_hostile:0.0',
+                'soundCategory_neutral:0.0',
+                'soundCategory_player:0.0',
+                'soundCategory_ambient:0.0',
+                'soundCategory_voice:0.0',
+                ''
+        ].join('\n')
+        File productJar = file("$buildDir/libs/speedruns-mod-${project.minecraft_version}-${project.version}.jar")
+        if (!productJar.isFile()) throw new GradleException("Product JAR is missing: ${productJar}")
+        if (!driverJar.isFile()) throw new GradleException("Test profile driver JAR is missing: ${driverJar}")
+        new File(launchRunDir, 'mods/' + productJar.name).bytes = productJar.bytes
+        new File(launchRunDir, 'mods/' + driverJar.name).bytes = driverJar.bytes
+        if (launchMetadataDir.exists()) launchMetadataDir.deleteDir()
+        launchMetadataDir.mkdirs()
+        logger.lifecycle("Prepared isolated Forge test profile run dir: ${launchRunDir}")
+    }
+}
+
+// CI adapter tasks. They invoke the unchanged stock Forge profile wrapper and write JUnit XML
+// derived from confirmed observations/PNG artifacts into build/test-results; profile artifacts
+// and logs are staged under build/ci for Minecraft-Mod-CI collection.
+def forgeCiRunner = file('testprofile/Invoke-ForgeCiProfile.ps1')
+def forgeProductJar = file("$buildDir/libs/speedruns-mod-${project.minecraft_version}-${project.version}.jar")
+def resolveForgeServerJar = {
+    String configured = System.getenv('SPEEDRUNS_TEST_FORGE_SERVER_JAR')
+    if (!configured) {
+        throw new GradleException('SPEEDRUNS_TEST_FORGE_SERVER_JAR must point to the official Minecraft 1.12.2 server JAR')
+    }
+    File serverJar = new File(configured)
+    if (!serverJar.isFile()) {
+        throw new GradleException("Official Minecraft 1.12.2 server JAR does not exist: ${serverJar}")
+    }
+    long expectedSize = project.property('official_server_size').toString().toLong()
+    if (serverJar.length() != expectedSize) {
+        throw new GradleException("Official Minecraft 1.12.2 server JAR size mismatch: ${serverJar} (${serverJar.length()} != ${expectedSize})")
+    }
+    String actualSha1 = MessageDigest.getInstance('SHA-1').digest(serverJar.bytes).collect { String.format('%02x', it) }.join()
+    String expectedSha1 = project.property('official_server_sha1').toString().toLowerCase(Locale.ROOT)
+    if (!expectedSha1.equals(actualSha1)) {
+        throw new GradleException("Official Minecraft 1.12.2 server JAR SHA-1 mismatch: ${serverJar} (${actualSha1} != ${expectedSha1})")
+    }
+    return serverJar
+}
+def invokeForgeCiRunner = { List<String> arguments ->
+    List<String> command = [isWindows ? 'pwsh.exe' : 'pwsh', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+                            '-File', forgeCiRunner.absolutePath] + arguments
+    ProcessBuilder builder = new ProcessBuilder(command)
+    builder.directory(project.projectDir)
+    builder.redirectErrorStream(true)
+    Process process = builder.start()
+    String output = process.inputStream.getText('UTF-8')
+    int exit = process.waitFor()
+    if (output != null && !output.trim().isEmpty()) {
+        output.readLines().each { line -> logger.lifecycle(line) }
+    }
+    if (exit != 0) {
+        throw new GradleException("Forge CI runner failed for ${arguments} (exit ${exit})")
+    }
+}
+
+tasks.register('forgeJarVerification') {
+    group = 'verification'
+    description = 'Verifies the reobfuscated Forge 1.12.2 release JAR with JUnit results.'
+    dependsOn tasks.named('assemble')
+    outputs.upToDateWhen { false }
+    doLast {
+        invokeForgeCiRunner(['-Mode', 'jar', '-ProductJar', forgeProductJar.absolutePath])
+    }
+}
+
+[
+        [task: 'forgeGameplayProfile', mode: 'gameplay', description: 'Runs the isolated stock Forge 1.12.2 gameplay profile with JUnit evidence.'],
+        [task: 'forgeRealtimeProfile', mode: 'realtime', description: 'Runs the isolated stock Forge 1.12.2 realtime profile with JUnit evidence.'],
+        [task: 'forgeRealtimeSeedProfile', mode: 'realtime-seed', description: 'Runs the isolated stock Forge 1.12.2 realtime seed JVM profile.'],
+        [task: 'forgeRealtimeRestoreProfile', mode: 'realtime-restore', description: 'Runs the isolated stock Forge 1.12.2 realtime restore JVM profile.']
+].each { profile ->
+    tasks.register(profile.task) {
+        group = 'verification'
+        description = profile.description
+        dependsOn tasks.named('assemble'), tasks.named('testProfileDriverJar')
+        outputs.upToDateWhen { false }
+        doLast {
+            File serverJar = resolveForgeServerJar()
+            File runtimeJdk = resolveJdkHome(new File(System.getProperty('java.home')))
+            invokeForgeCiRunner([
+                    '-Mode', profile.mode,
+                    '-ProductJar', forgeProductJar.absolutePath,
+                    '-DriverJar', driverJar.absolutePath,
+                    '-Java8', runtimeJdk.absolutePath,
+                    '-ServerJar', serverJar.absolutePath,
+                    '-GradleCache', new File(gradle.gradleUserHomeDir, 'caches').absolutePath
+            ])
+        }
+    }
+}
+
+// The ordinary runClient profile only builds and launches the product. It does not create or
+// clear run data, does not inject loopback config and does not load the test-only driver.
+tasks.matching { it.name == 'runClient' }.all { task ->
+    task.dependsOn tasks.named('classes')
+    task.outputs.upToDateWhen { false }
+}

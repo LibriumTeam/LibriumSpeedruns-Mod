@@ -4,12 +4,19 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonObject;
 import com.libriumteam.speedruns_mod.JsonCompat;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -340,6 +347,89 @@ class RunStateOwnerTest {
         assertEquals("minecraft:grass", finish.targetId());
         assertEquals("minecraft:grass", owner.snapshot().targetId());
         assertEquals("1.8.8", owner.snapshot().version());
+    }
+
+    @Test @DisplayName("RUN-OWNER resolves client target id inside the assignment lock")
+    void targetResolverIsAtomicWithAssignment() throws Exception {
+        CountDownLatch resolverEntered = new CountDownLatch(1);
+        CountDownLatch releaseResolver = new CountDownLatch(1);
+        AtomicReference<String> resolvedInput = new AtomicReference<>();
+        RunStateOwner atomic = new RunStateOwner(new SpeedrunRun(), new RunTimer(nanos::get),
+                new TargetItemTracker(), ledger, (targetId, version) -> {
+                    resolvedInput.set(targetId + "@" + version);
+                    resolverEntered.countDown();
+                    try {
+                        assertTrue(releaseResolver.await(5, TimeUnit.SECONDS));
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return targetId;
+                });
+        assertEquals(RunStateOwner.ApplyResult.APPLIED,
+                atomic.applyFetchSnapshot(atomic.context(SESSION), SESSION,
+                        new RunData(RUN_A, "127.0.0.1:25575", "minecraft:grass", "Grass", "Test Survival", "1.12.2",
+                                RunData.Status.ISSUED, 0, 1, null)));
+        RunStateOwner.Context oldContext = atomic.context(SESSION);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<TargetItemTracker.Observation> observing = executor.submit(() -> atomic.observeTarget(1));
+            assertTrue(resolverEntered.await(5, TimeUnit.SECONDS));
+            assertEquals("minecraft:grass@1.12.2", resolvedInput.get());
+            Future<RunStateOwner.ApplyResult> replacing = executor.submit(() -> atomic.applyRealtimeSnapshot(oldContext, SESSION,
+                    new RunData("run-b", "127.0.0.1:25575", "minecraft:diamond", "Diamond", "Test Survival", "1.12.2",
+                            RunData.Status.ISSUED, 0, 2, null)));
+            Thread.sleep(100);
+            assertFalse(replacing.isDone(), "assignment update must wait for the synchronized target resolution");
+            releaseResolver.countDown();
+            observing.get(5, TimeUnit.SECONDS);
+            assertEquals(RunStateOwner.ApplyResult.APPLIED, replacing.get(5, TimeUnit.SECONDS));
+            assertEquals("run-b", atomic.snapshot().runId());
+        } finally {
+            releaseResolver.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test @DisplayName("RUN-OWNER rejects stale snapshot counts before arming or latching finish")
+    void staleSnapshotCountIsRejected() {
+        loadIssued(RUN_A, 1);
+        RunStateOwner.Snapshot issued = owner.snapshot();
+        assertTrue(owner.armTargetTracking(issued.runId(), issued.targetId(), issued.version(), 0));
+        assertEquals(RunStateOwner.ApplyResult.APPLIED,
+                owner.applyFetchSnapshot(owner.context(SESSION), SESSION,
+                        new RunData("run-b", "127.0.0.1:25575", "minecraft:grass", "Grass", "Test Survival", "1.12.2",
+                                RunData.Status.ISSUED, 0, 2, null)));
+        assertFalse(owner.armTargetTracking(issued.runId(), issued.targetId(), issued.version(), 0));
+        assertNull(owner.beginTrackedStart(SESSION, issued, 0), "stale snapshot must not start the new run");
+        assertFalse(owner.snapshot().startPending());
+        assertFalse(owner.observeTarget(issued.runId(), issued.targetId(), issued.version(), 1).finishRequested());
+        assertFalse(owner.observeTarget(1).finishRequested(), "stale snapshot arm must not arm the new run");
+        RunStateOwner.Snapshot fresh = owner.snapshot();
+        RunStateOwner.Operation start = owner.beginTrackedStart(SESSION, fresh, 0);
+        assertNotNull(start);
+        assertEquals(fresh.runId(), start.runId());
+        assertTrue(owner.observeTarget(fresh.runId(), fresh.targetId(), fresh.version(), 1).finishRequested());
+        assertFalse(owner.observeTarget(fresh.runId(), fresh.targetId(), "other-version", 2).finishRequested());
+    }
+
+    @Test @DisplayName("RUN-OWNER custom raw target resolver preserves legacy grass in finish data")
+    void customResolverKeepsRawFinishTarget() {
+        RunStateOwner forge = new RunStateOwner(new SpeedrunRun(), new RunTimer(nanos::get),
+                new TargetItemTracker(), ledger, (targetId, version) -> targetId);
+        RunData issued = new RunData(RUN_A, "127.0.0.1:25575", "minecraft:grass", "Grass Block",
+                "Test Survival", "1.12.2", RunData.Status.ISSUED, 0, 1, null);
+        assertEquals(RunStateOwner.ApplyResult.APPLIED,
+                forge.applyFetchSnapshot(forge.context(SESSION), SESSION, issued));
+        assertTrue(forge.armTargetTracking(0));
+        assertTrue(forge.observeTarget(1).finishRequested());
+        RunStateOwner.Operation start = forge.beginStart(SESSION);
+        assertNotNull(start);
+        assertEquals(RunStateOwner.ApplyResult.CONFIRMED_START, forge.applyEventResponse(start, SESSION,
+                new RunData(RUN_A, "127.0.0.1:25575", "minecraft:grass", "Grass Block",
+                        "Test Survival", "1.12.2", RunData.Status.RUNNING, 100, 2, null)));
+        RunStateOwner.Operation finish = forge.beginEvent(SESSION, IdempotentEventLedger.EventType.FINISH);
+        assertNotNull(finish);
+        assertEquals("minecraft:grass", finish.targetId());
     }
 
     @Test @DisplayName("RUN-OWNER parses nullable pausedAt and idempotent event metadata")

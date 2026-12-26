@@ -1,0 +1,22 @@
+[
+  {
+    "modid": "speedruns-mod",
+    "name": "Librium Speedruns",
+    "description": "Client-side Librium Speedruns mod for Minecraft 1.12.2 + Forge.",
+    "version": "${version}",
+    "mcversion": "${minecraft_version}",
+    "authorList": [
+      "Librium Team"
+    ],
+    "credits": "",
+    "logoFile": "assets/speedruns-mod/icon.png",
+    "screenshots": [],
+    "parent": "",
+    "updateUrl": "",
+    "clientSideOnly": true,
+    "serverSideOnly": false,
+    "requiredMods": [],
+    "dependencies": [],
+    "useDependencyInformation": false
+  }
+]

@@ -77,6 +77,36 @@
         "--no-configuration-cache"
       ],
       "timeoutSeconds": 600
+    },
+    {
+      "minecraft": "1.12.2",
+      "java": 8,
+      "loader": "forge",
+      "projectDirectory": "ports/forge-1.12.2",
+      "timeoutSeconds": 600,
+      "tasks": {
+        "quick": [
+          "assemble",
+          "test",
+          "forgeJarVerification"
+        ],
+        "standard": [
+          "assemble",
+          "test",
+          "integrationTest",
+          "forgeGameplayProfile"
+        ],
+        "full": [
+          "assemble",
+          "test",
+          "integrationTest",
+          "jacocoTestReport",
+          "forgeGameplayProfile",
+          "forgeRealtimeProfile",
+          "forgeRealtimeSeedProfile",
+          "forgeRealtimeRestoreProfile"
+        ]
+      }
     }
   ],
   "tasks": {
@@ -112,6 +142,10 @@
     "clientSmokeTest",
     "clientFullTest",
     "clientRestartMenuTest",
+    "forgeGameplayProfile",
+    "forgeRealtimeProfile",
+    "forgeRealtimeSeedProfile",
+    "forgeRealtimeRestoreProfile",
     "clientCompat1888Test",
     "clientCompat1888LegacyTest",
     "clientCompat1132Test",

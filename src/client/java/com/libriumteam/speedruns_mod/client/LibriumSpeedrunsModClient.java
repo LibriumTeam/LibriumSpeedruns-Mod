@@ -2,6 +2,7 @@ package com.libriumteam.speedruns_mod.client;
 
 import net.fabricmc.api.ClientModInitializer;
 import com.libriumteam.speedruns_mod.ConnectionTransitionPolicy;
+import com.libriumteam.speedruns_mod.LibriumPlatform;
 import com.libriumteam.speedruns_mod.RunStateOwner;
 import com.libriumteam.speedruns_mod.TargetIdentity;
 import com.libriumteam.speedruns_mod.client.compat.ClientCompat;
@@ -26,9 +27,12 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
     private long heartbeat;
     private boolean deathObserved;
     private boolean restartAfterRespawn;
+    private net.minecraft.client.KeyMapping openKey;
     private final ConnectionTransitionPolicy connectionPolicy=new ConnectionTransitionPolicy();
     @Override public void onInitializeClient() {
+        LibriumPlatform.install(new FabricClientPlatform());
         LibriumService s=LibriumService.INSTANCE;
+        openKey=ClientCompat.registerOpenRunKey();
         LibriumRealtime.INSTANCE.start();
         ClientEventsCompat.onScreenInit((client,screen,w,h)->{
             if(screen instanceof TitleScreen){
@@ -80,7 +84,8 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
             }
         });
         ClientTickEvents.END_CLIENT_TICK.register(client->{
-            LibriumRealtime.INSTANCE.tick(client);
+            while(openKey!=null&&openKey.consumeClick())LibriumRealtime.INSTANCE.onOpenRunKey();
+            LibriumRealtime.INSTANCE.tick();
             s.poll();
             if (s.connecting && client.player == null && (ClientCompat.screen(client) instanceof DisconnectedScreen || ClientCompat.screen(client) instanceof RunScreen)) {
                 s.connecting = false;
@@ -90,13 +95,15 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
                 RunStateOwner.Snapshot run=s.runSnapshot();
                 s.connecting=false;
                 if(ClientCompat.isCurrentServer(client,run.address())){
-                    s.beginTargetTracking(countTarget(client,run));s.event("start");
+                    s.startTracked(run, countTarget(client, run));
                 }else{s.startFailed=true;s.message="Не удалось проверить адрес сервера";}
             }
             RunStateOwner.Snapshot tickRun=s.runSnapshot();
             if(restartAfterRespawn&&client.player!=null&&client.level!=null&&client.player.isAlive()&&!(ClientCompat.screen(client) instanceof DeathScreen)&&!s.busy&&!tickRun.resetPending()){
                 restartAfterRespawn=false;
-                if(tickRun.status().equals("issued")&&tickRun.hasRun()){s.beginTargetTracking(countTarget(client,tickRun));s.event("start");}
+                if (tickRun.status().equals("issued") && tickRun.hasRun()) {
+                    s.startTracked(tickRun, countTarget(client, tickRun));
+                }
             }
             if(s.startFailed&&client.player==null&&!s.connecting)s.startFailed=false;
             if(client.player==null&&!tickRun.locallyActive()&&!tickRun.resetPending()&&!s.connecting)s.resetNotice="";
@@ -114,7 +121,7 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
                 // Inventory observations never wait for the network lock: a target gained while a
                 // heartbeat/start is in flight is latched and its finish is queued by the service.
                 int count=countTarget(client,tickRun);
-                var observation=s.observeTarget(count);
+                var observation=s.observeTarget(tickRun,count);
                 if(observation.finishRequested()){
                     var connection = client.getConnection();
                     Component item = TargetItem.name(tickRun.targetId(), tickRun.targetName(), tickRun.version());
@@ -128,7 +135,7 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
             }
         });
         ClientEventsCompat.registerRunHud(CompatId.fromNamespaceAndPath("speedruns-mod","run"),graphics->{
-            LibriumRealtime.INSTANCE.renderHud(graphics,net.minecraft.client.Minecraft.getInstance().font);
+            FabricRealtimeUi.renderHud(graphics,net.minecraft.client.Minecraft.getInstance().font);
             RunStateOwner.Snapshot run=s.runSnapshot();
             if(!(run.locallyActive()||run.startPending()||s.startFailed||!s.resetNotice.isEmpty()))return;
             var client=net.minecraft.client.Minecraft.getInstance();if(client.player==null||client.level==null)return;
