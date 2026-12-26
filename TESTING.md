@@ -88,9 +88,25 @@
 
 Наблюдаемые счётчики и безопасные метаданные (без токенов, заголовков и тел запросов) пишутся в `logs/client/metadata/realtime-log-full.json` и строку лога `Realtime loopback observations: …`. PNG ключевых состояний: `ws-02-handshake-hello`, `ws-03-connected-ready`, `ws-04-run-changed`, `ws-05-run-cancelled`, `ws-06-open-run-ack`, `ws-07-duplicate-open-run-ignored`, `ws-08-reconnected-run`, `ws-09-superseded`, `ws-10-resumed-connected`, `ws-11-superseded-4000`, `ws-12-resumed-4000`, `ws-13-revoked-4002`, `ws-14-rebound-connected`, `ws-15-revoked-event`.
 
+### UI E2E группа 3Б — E2E-01…06, 17
+
+Группа выполняется в том же реальном клиенте 26.3 в Standard (`clientSmokeTest`) и Full (`clientFullTest`) против локального loopback API из `LocalLibriumBackend`. Каждый ID — отдельный testcase в `TEST-client-smoke.xml` / `TEST-client-full.xml`; исходы также записываются в `logs/client/metadata/game-checks-<suite>.json`. Первичные отчёты: [Standard summary](../speedruns-release-artifacts/03-menu-e2e/librium-speedruns/20261226T015816077Z-07cce9/summary.md) и [Full summary](../speedruns-release-artifacts/03-menu-e2e/librium-speedruns/20261226T015946214Z-e642dc/summary.md).
+
+| ID | Сценарий и проверяемое состояние | Ключевые PNG (Full) |
+|---|---|---|
+| `E2E-01` | Ответ локального API `410 EXPIRED` на опрос кода: код очищен, подтверждение недоступно, сообщение требует запросить новый код, аккаунт не привязан и токен не сохранён; затем реальный запрос нового кода выдаёт другой код. | `0002_e2e-01-code-expired.png`, `0003_e2e-01-new-code.png` |
+| `E2E-02` | Именованный алиас существующего `FLOW-LATE-POLL` (без дублирования): отменённый ответ опроса не создаёт сессию, ник и запрос аккаунта. | JUnit `E2E-02 FLOW-LATE-POLL alias` |
+| `E2E-03` | Связанный аккаунт и пустой REST `GET /mod/runs/current` → `404 NO_ACTIVE_RUN`: карточка показывает «Нет задания…», запуск и сброс неактивны, обновление доступно; меню сохраняет ник и уведомление. | `0013_e2e-03-empty-assignment-card.png`, `0014_e2e-03-empty-assignment-menu.png` |
+| `E2E-04` | Реальное подключение к гарантированно закрытому loopback-порту: экран ошибки подключения, сообщение о возможности повтора, активная кнопка повтора запускает вторую попытку; `start` и другие события не отправлены. | `0015_e2e-04-server-unavailable.png`, `0016_e2e-04-retry-ready.png` |
+| `E2E-05` | Реальный клик `Cancel` в `ConnectScreen` до входа: loopback-listener принимает TCP-соединение и не отвечает, ожидание детерминированное через latch; после отмены нет мира, `start` не отправлен. | `0017_e2e-05-connecting.png`, `0018_e2e-05-connect-cancelled.png` |
+| `E2E-06` | Реальное подключение к временному dedicated server `127.0.0.1:25576`; API отвергает `start` с `409`: таймер стоит на нуле, HUD показывает ошибку запуска; после выхода и штатного повторного входа через `JoinMultiplayerScreen → Librium Speedruns` старт принят, таймер идёт. | `0019_e2e-06-start-rejected.png`, `0020_e2e-06-retry-ready.png`, `0021_e2e-06-retry-started.png` |
+| `E2E-17` | Реальный клик «Отвязать аккаунт» в `AccountScreen`: ровно один аутентифицированный `POST /mod/auth/logout`, локальные `refreshToken`/`tokenApi` очищены без вывода значений, меню показывает «Аккаунт не привязан», «Привязать аккаунт» и «Вы вышли». | `0022_e2e-17-account-before-logout.png`, `0023_e2e-17-account-unlinked.png` |
+
+JUnit и метаданные Full-прогона: [TEST-client-full.xml](../speedruns-release-artifacts/03-menu-e2e/librium-speedruns/20261226T015946214Z-e642dc/26.3/junit/clientFullTest/TEST-client-full.xml), [game-checks-full.json](../speedruns-release-artifacts/03-menu-e2e/librium-speedruns/20261226T015946214Z-e642dc/26.3/logs/client/metadata/game-checks-full.json), [realtime-log-full.json](../speedruns-release-artifacts/03-menu-e2e/librium-speedruns/20261226T015946214Z-e642dc/26.3/logs/client/metadata/realtime-log-full.json), [latest.log](../speedruns-release-artifacts/03-menu-e2e/librium-speedruns/20261226T015946214Z-e642dc/26.3/logs/client/latest.log). Полный прогон: 200/200 тестов, Standard: 185/185.
+
 ### Визуальный baseline Full
 
-`clientFullTest` в том же процессе снимает `full-854x480-main-menu.png`. Standard сохраняет восемь PNG: главное меню, раздел Librium, экран кода, привязанный аккаунт, карточка задания, HUD, уведомление завершения, стабильное состояние после него. Версия и suite видны в структуре отчёта, Java/API — в `logs/client/metadata/session.json`, результаты каждой проверки — в `game-checks-<suite>.json`.
+`clientFullTest` в том же процессе снимает `full-854x480-main-menu.png`. Standard сохраняет восемь базовых PNG (главное меню, раздел Librium, экран кода, привязанный аккаунт, карточка задания, HUD, уведомление завершения, стабильное состояние после него) и PNG группы UI E2E 3Б. Версия и suite видны в структуре отчёта, Java/API — в `logs/client/metadata/session.json`, результаты каждой проверки — в `game-checks-<suite>.json`.
 
 ## Покрытие JaCoCo
 
@@ -125,12 +141,7 @@
 
 | Сценарий ТЗ | Фактический статус |
 |---|---|
-| E2E-01 истёкший код | State machine и backend-коды покрыты; UI-клиент не автоматизирован. |
-| E2E-02 отмена привязки | Логика `LibriumAuthManager` покрыта; реальный клик отмены входа не автоматизирован. |
-| E2E-03 нет задания | `NO_ACTIVE_RUN` покрыт интеграционно; UI отсутствующего задания не автоматизирован. |
-| E2E-04 недоступный игровой сервер | Ошибки API/таймауты покрыты; UI подключения к выключенному серверу не автоматизирован. |
-| E2E-05 отмена подключения | Не автоматизировано в UI. |
-| E2E-06 backend отклонил старт | `SpeedrunRun`, RUN-07/09 и `RUN_PAUSED` покрыты; реальный отказ start в клиенте не автоматизирован. |
+| E2E-01…06, 17 | Автоматизированы в UI E2E группе 3Б выше; `E2E-02` — алиас `FLOW-LATE-POLL`. |
 | E2E-07/08 смерть, возрождение, повторный старт | Таймер/state machine покрыты; DeathScreen и respawn в клиенте не автоматизированы. |
 | E2E-09 ручная отмена | Reset backend и state machine покрыты; подтверждение cancel в GameTest не нажималось. |
 | E2E-10/11 выход, reconnect, продолжение | `ConnectionTransitionPolicy` и RUN-10/11/18 покрыты; разрыв реального клиента и возврат на сервер не автоматизированы. |
@@ -138,11 +149,10 @@
 | E2E-13/14 потеря и восстановление API в забеге | HTTP-сбои/восстановление покрыты интеграционно; отказ API в середине реального забега не автоматизирован. |
 | E2E-15 потерян ответ finish | Реальный потерянный HTTP-ответ с повтором того же ID покрыт интеграционно; обрыв именно в Minecraft-клиенте при finish не автоматизирован. |
 | E2E-16 сохранённая авторизация после перезапуска | State machine и хранилище покрыты; повторный запуск клиента с тем же refresh token не автоматизирован. |
-| E2E-17 выход из аккаунта | Logout/отзыв покрыты интеграционно; кнопка «Отвязать аккаунт» в GameTest не нажималась. |
 | E2E-18/19 Mod Menu и без него | Smoke выполнен без установленного Mod Menu. Наличие/отсутствие и экран настроек Mod Menu не проверялись в двух конфигурациях. |
 | WebSocket в реальном клиенте | Full проверяет настоящий клиентский транспорт через тестовый loopback Netty WebSocket и REST-фикстур: WS-01…15 покрывают handshake, `client.hello`, REST sync, ACK, dedupe, reconnect, supersede 4000, revoke 4002/событие и новую привязку. Production `wss`/TLS, реальный backend и ветка `connection.revoked` с `reason=access_expired` (refresh + reconnect) в этом контуре не проверялись. |
 | Визуальные Full-проверки | Сохранён только baseline 854×480. 1280×720, 1920×1080, несколько GUI Scale, русский/английский, длинные строки и resize после открытия экранов автоматически не проверялись. |
-| Скриншоты смерти, ошибок, Mod Menu | Не создавались; перечисленные выше PNG не охватывают эти состояния. |
+| Скриншоты смерти, Mod Menu | Не создавались. PNG ключевых ошибок UI E2E группы 3Б сохранены (`e2e-01-code-expired`, `e2e-03-empty-assignment-card`, `e2e-04-server-unavailable`, `e2e-06-start-rejected` и др.); смерти и Mod Menu не охвачены. |
 
 Добавление сценария требует объективной проверки состояния реального клиента и нового JUnit-доказательства; ручной результат нельзя выдавать за автоматический.
 

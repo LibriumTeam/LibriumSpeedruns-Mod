@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.libriumteam.speedruns_mod.MixinProbe;
 import com.libriumteam.speedruns_mod.RealtimeState;
+import com.libriumteam.speedruns_mod.client.AccountScreen;
 import com.libriumteam.speedruns_mod.client.LibriumRealtime;
 import com.libriumteam.speedruns_mod.client.LibriumService;
 import com.libriumteam.speedruns_mod.client.LibriumScreen;
@@ -14,6 +15,9 @@ import com.libriumteam.speedruns_mod.integration.LocalRealtimeServer;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.NativeImage;
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,6 +27,7 @@ import java.util.List;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerContext;
@@ -31,8 +36,12 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
+import net.minecraft.network.chat.Component;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -119,14 +128,56 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
             // Keep OS browser launch out of automation; device authorization and UI still run normally.
             browserField.set(service, (LibriumService.UriBrowser) uri -> { });
 
-            evidence.check("FLOW-LATE-POLL", "Cancelled poll response does not establish a session or nickname", () -> {
+            evidence.check("E2E-01", "Expired device code answered with HTTP 410 requires a new code and binds no account", () -> {
                 ButtonInfo entry = context.computeOnClient(client -> findButton(client.gui.screen(), "Librium Speedruns", client));
                 require(entry != null && entry.active, "title entry unavailable");
                 click(context, entry);
                 context.waitForScreen(LibriumScreen.class);
+                int devicesBefore = api.requests("/mod/auth/device").size();
                 clickLabel(context, "Привязать аккаунт");
                 context.waitForScreen(LinkAccountScreen.class);
-                context.waitFor(client -> api.requests("/mod/auth/device").size() == 1 && !service.code().isEmpty(), 400);
+                context.waitFor(client -> api.requests("/mod/auth/device").size() == devicesBefore + 1 && !service.code().isEmpty(), 400);
+                String expiredCode = service.code();
+                api.failNext("/mod/auth/token", 410, "EXPIRED");
+                clickLabel(context, "Проверить подтверждение");
+                context.waitFor(client -> !service.busy && service.code().isEmpty() && service.message.contains("истёк"), 400);
+                context.waitFor(client -> {
+                    ButtonInfo button = findButton(client.gui.screen(), "Получить новый код", client);
+                    return button != null && button.visible && button.active;
+                }, 100);
+                require(!service.hasStoredSession(), "HTTP 410 expired code must not establish a session");
+                require(service.nickname.isEmpty(), "HTTP 410 expired code must not set nickname");
+                require(!storedTokenPresent(), "HTTP 410 expired code must not persist credentials");
+                List<LocalLibriumBackend.RecordedRequest> polls = api.requests("/mod/auth/token");
+                require(!polls.isEmpty() && polls.get(polls.size() - 1).status() == 410, "expected a local API 410 token response");
+                assertEqualsCount(0, api.requests("/mod/auth/me").size(), "account query after expired code");
+                ButtonInfo confirm = context.computeOnClient(client -> findButton(client.gui.screen(), "Проверить подтверждение", client));
+                require(confirm != null && !confirm.active, "expired code must not remain confirmable");
+                ButtonInfo newCode = context.computeOnClient(client -> findButton(client.gui.screen(), "Получить новый код", client));
+                require(newCode != null && newCode.visible && newCode.active, "new code request must be available");
+                context.takeScreenshot("e2e-01-code-expired");
+                clickLabel(context, "Получить новый код");
+                context.waitFor(client -> api.requests("/mod/auth/device").size() == devicesBefore + 2 && !service.code().isEmpty() && !service.busy, 400);
+                require(!expiredCode.equals(service.code()), "new pairing code was not issued after expiry");
+                require(!service.hasStoredSession() && service.nickname.isEmpty(), "requesting a new code must not bind an account");
+                context.takeScreenshot("e2e-01-new-code");
+                context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+                context.waitForScreen(LibriumScreen.class);
+                context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+                context.waitForScreen(TitleScreen.class);
+                context.waitTicks(2);
+            });
+
+            evidence.check("E2E-02", "FLOW-LATE-POLL alias: cancelled poll response does not establish a session or nickname", () -> {
+                ButtonInfo entry = context.computeOnClient(client -> findButton(client.gui.screen(), "Librium Speedruns", client));
+                require(entry != null && entry.active, "title entry unavailable");
+                int devicesBefore = api.requests("/mod/auth/device").size();
+                int tokensBefore = api.requests("/mod/auth/token").size();
+                click(context, entry);
+                context.waitForScreen(LibriumScreen.class);
+                clickLabel(context, "Привязать аккаунт");
+                context.waitForScreen(LinkAccountScreen.class);
+                context.waitFor(client -> api.requests("/mod/auth/device").size() == devicesBefore + 1 && !service.code().isEmpty(), 400);
                 String userCode = service.code();
                 api.approve(userCode, true);
                 api.latchNextTokenResponse();
@@ -143,7 +194,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
                 require(!service.hasStoredSession(), "cancelled poll must not establish a session");
                 require(service.nickname.isEmpty(), "cancelled poll must not set nickname");
                 assertEqualsCount(0, api.requests("/mod/auth/me").size(), "account query after cancelled poll");
-                require(api.requests("/mod/auth/token").size() == 1, "expected one held token poll");
+                require(api.requests("/mod/auth/token").size() == tokensBefore + 1, "expected one held token poll");
                 context.getInput().pressKey(InputConstants.KEY_ESCAPE);
                 context.waitForScreen(TitleScreen.class);
                 context.waitTicks(2);
@@ -342,7 +393,219 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
                 context.waitForScreen(TitleScreen.class);
                 context.waitFor(client -> client.gui.overlay() == null, 100);
             }
-            if (full) runRealtimeSuite(context, evidence, api, port);
+
+            // UI E2E group 3B (E2E-01..06, 17) on the same real client session and loopback fixture.
+            evidence.check("E2E-03", "Linked account with empty REST assignment shows empty card and menu state", () -> {
+                require(service.hasStoredSession() && service.nickname.equals("TestRunner"), "E2E-03 requires a linked test account");
+                require(service.runId().isEmpty(), "E2E-03 expects no local assignment before the check");
+                int currentBefore = api.requests("/mod/runs/current").size();
+                ButtonInfo entry = context.computeOnClient(client -> findButton(client.gui.screen(), "Librium Speedruns", client));
+                require(entry != null && entry.active, "title entry unavailable");
+                click(context, entry);
+                context.waitForScreen(LibriumScreen.class);
+                clickLabel(context, "Ваше задание");
+                context.waitForScreen(RunScreen.class);
+                context.waitFor(client -> !service.busy && service.message.contains("Нет задания"), 400);
+                context.waitTicks(2);
+                require(service.runId().isEmpty() && !service.running(), "empty assignment must leave no local run");
+                List<LocalLibriumBackend.RecordedRequest> currentRequests = api.requests("/mod/runs/current");
+                require(currentRequests.size() == currentBefore + 1, "expected one REST assignment query");
+                require(currentRequests.get(currentRequests.size() - 1).status() == 404, "empty assignment must come from REST 404 NO_ACTIVE_RUN");
+                ButtonInfo connect = context.computeOnClient(client -> findButton(client.gui.screen(), "Начать и подключиться", client));
+                ButtonInfo reset = context.computeOnClient(client -> findButton(client.gui.screen(), "Сбросить", client));
+                ButtonInfo refresh = context.computeOnClient(client -> findButton(client.gui.screen(), "Обновить задание", client));
+                require(connect != null && !connect.active, "start/connect must be disabled without an assignment");
+                require(reset != null && !reset.active, "reset must be disabled without an assignment");
+                require(refresh != null && refresh.active, "refresh must remain available");
+                List<String> cardLabels = context.computeOnClient(client -> labels(client.gui.screen()));
+                require(cardLabels.contains("Получить задание"), "get assignment action is missing: " + cardLabels);
+                context.takeScreenshot("e2e-03-empty-assignment-card");
+                context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+                context.waitForScreen(LibriumScreen.class);
+                context.waitFor(client -> findButton(client.gui.screen(), "TestRunner", client) != null, 100);
+                context.waitTicks(2);
+                require(service.message.contains("Нет задания"), "menu should preserve the empty assignment notice");
+                context.takeScreenshot("e2e-03-empty-assignment-menu");
+            });
+
+            evidence.check("E2E-04", "Connection to closed loopback port reports failure and allows retry without start", () -> {
+                String address = "127.0.0.1:" + closedLoopbackPort();
+                LocalLibriumBackend.Run closedRun = api.issueModRun(new LocalLibriumBackend.Scenario(address, "minecraft:diamond", "Алмаз", "Closed port server", "26.3"));
+                clickLabel(context, "Ваше задание");
+                context.waitForScreen(RunScreen.class);
+                context.waitFor(client -> closedRun.id.equals(service.runId()) && !service.busy, 400);
+                clickLabel(context, "Начать и подключиться");
+                context.waitFor(client -> client.gui.screen() instanceof DisconnectedScreen, 400);
+                context.waitFor(client -> !service.connecting && service.message.contains("повторить"), 100);
+                require(service.message.contains("Подключение не завершилось"), "failed connection message missing: " + service.message);
+                require(context.computeOnClient(client -> client.player == null && client.level == null), "closed port must not join a world");
+                require(!service.running() && service.runStatus().equals("issued"), "failed connection must not start the run");
+                require(api.requests("/mod/runs/" + closedRun.id + "/events").isEmpty(), "closed port must not send start or any event");
+                context.takeScreenshot("e2e-04-server-unavailable");
+                clickLocalizedButton(context, "gui.toMenu");
+                context.waitForScreen(RunScreen.class);
+                context.waitTicks(2);
+                require(service.message.contains("повторить"), "retry notice missing after returning to the card: " + service.message);
+                ButtonInfo retry = context.computeOnClient(client -> findButton(client.gui.screen(), "Начать и подключиться", client));
+                require(retry != null && retry.visible && retry.active, "connect/retry action must be available after failure");
+                context.takeScreenshot("e2e-04-retry-ready");
+                clickLabel(context, "Начать и подключиться");
+                context.waitFor(client -> client.gui.screen() instanceof DisconnectedScreen, 400);
+                context.waitFor(client -> !service.connecting && service.message.contains("повторить"), 100);
+                require(api.requests("/mod/runs/" + closedRun.id + "/events").isEmpty(), "retry to closed port must not send start");
+                clickLocalizedButton(context, "gui.toMenu");
+                context.waitForScreen(RunScreen.class);
+                api.cancelCurrentRun();
+                clickLabel(context, "Обновить задание");
+                context.waitFor(client -> !service.busy && service.runId().isEmpty() && service.message.contains("Нет задания"), 400);
+                context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+                context.waitForScreen(LibriumScreen.class);
+            });
+
+            evidence.check("E2E-05", "Cancel click in ConnectScreen before joining sends no start", () -> {
+                try (HangingLoopbackListener listener = new HangingLoopbackListener()) {
+                    LocalLibriumBackend.Run pendingRun = api.issueModRun(new LocalLibriumBackend.Scenario("127.0.0.1:" + listener.port(), "minecraft:diamond", "Алмаз", "Hanging loopback", "26.3"));
+                    clickLabel(context, "Ваше задание");
+                    context.waitForScreen(RunScreen.class);
+                    context.waitFor(client -> pendingRun.id.equals(service.runId()) && !service.busy, 400);
+                    clickLabel(context, "Начать и подключиться");
+                    context.waitForScreen(ConnectScreen.class);
+                    context.waitFor(client -> listener.accepted(), 300);
+                    require(context.computeOnClient(client -> client.player == null && client.level == null), "listener must keep the client out of the world");
+                    context.takeScreenshot("e2e-05-connecting");
+                    clickLocalizedButton(context, "gui.cancel");
+                    context.waitForScreen(RunScreen.class);
+                    context.waitFor(client -> !service.connecting && service.message.contains("повторить"), 200);
+                    require(!service.running() && service.runStatus().equals("issued"), "cancelled connection must not start the run");
+                    require(api.requests("/mod/runs/" + pendingRun.id + "/events").isEmpty(), "Cancel before joining must not send start");
+                    context.takeScreenshot("e2e-05-connect-cancelled");
+                    api.cancelCurrentRun();
+                    clickLabel(context, "Обновить задание");
+                    context.waitFor(client -> !service.busy && service.runId().isEmpty() && service.message.contains("Нет задания"), 400);
+                    context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+                    context.waitForScreen(LibriumScreen.class);
+                }
+            });
+
+            evidence.check("E2E-06", "Rejected start keeps timer frozen and reports HUD error, then standard retry starts", () -> {
+                final int e2eServerPort = 25576;
+                LocalLibriumBackend.Run retryRun = api.issueModRun(new LocalLibriumBackend.Scenario("127.0.0.1:" + e2eServerPort, "minecraft:emerald", "Изумруд", "Test Survival E2E-06", "26.3"));
+                clickLabel(context, "Ваше задание");
+                context.waitForScreen(RunScreen.class);
+                context.waitFor(client -> retryRun.id.equals(service.runId()) && !service.busy, 400);
+                availableButton(context, "Начать и подключиться");
+                Screen productScreen = context.computeOnClient(client -> client.gui.screen());
+                Properties properties = new Properties();
+                properties.setProperty("server-ip", "127.0.0.1");
+                properties.setProperty("server-port", Integer.toString(e2eServerPort));
+                properties.setProperty("online-mode", "false");
+                properties.setProperty("level-name", "world-e2e06");
+                properties.setProperty("motd", "Librium GameTest E2E-06 temporary server");
+                serverRef.set(context.worldBuilder().createServer(properties));
+                require(serverRef.get() != null, "dedicated server context missing");
+                context.runOnClient(client -> client.gui.setScreen(productScreen));
+                context.waitForScreen(RunScreen.class);
+                context.waitTicks(2);
+                api.failNext("/events", 409, "INVALID_RUN_TRANSITION");
+                int eventRequestsBefore = api.requests("/mod/runs/" + retryRun.id + "/events").size();
+                clickLabel(context, "Начать и подключиться");
+                context.waitFor(client -> client.player != null && client.level != null, 1_200);
+                context.waitFor(client -> service.startFailed && !service.busy && !service.startPending(), 600);
+                context.waitTicks(5);
+                require(!service.running() && service.runStatus().equals("issued"), "rejected start must leave the run issued and inactive");
+                require("issued".equals(api.currentRun().status), "backend run changed after rejected start: " + api.currentRun().status);
+                long frozenElapsed = service.elapsedNowMilliseconds();
+                context.waitTicks(10);
+                require(service.elapsedNowMilliseconds() == frozenElapsed && frozenElapsed == 0, "timer moved after rejected start: " + frozenElapsed + " -> " + service.elapsedNowMilliseconds());
+                require(service.startFailed, "HUD start-failure state is not set");
+                require(service.message.contains("409") && service.message.contains("Ошибка"), "HUD error message missing server rejection: " + service.message);
+                List<LocalLibriumBackend.RecordedRequest> eventRequests = api.requests("/mod/runs/" + retryRun.id + "/events");
+                require(eventRequests.size() == eventRequestsBefore + 1, "expected one rejected event request");
+                LocalLibriumBackend.RecordedRequest rejected = eventRequests.get(eventRequests.size() - 1);
+                require(rejected.status() == 409 && rejected.method().equals("POST"), "expected rejected POST start status 409 but was " + rejected.status());
+                require(JsonParser.parseString(rejected.body()).getAsJsonObject().get("type").getAsString().equals("start"), "rejected request was not start");
+                context.takeScreenshot("e2e-06-start-rejected");
+
+                context.runOnClient(client -> client.disconnectFromWorld(Component.literal("Librium GameTest E2E-06 retry")));
+                context.waitFor(client -> client.player == null && client.level == null && client.gui.screen() instanceof JoinMultiplayerScreen, 400);
+                context.waitFor(client -> !service.busy, 200);
+                clickLabel(context, "Librium Speedruns");
+                context.waitForScreen(RunScreen.class);
+                context.waitFor(client -> !service.busy, 400);
+                require(!service.startFailed, "start failure flag should clear after leaving the failed world");
+                availableButton(context, "Начать и подключиться");
+                context.takeScreenshot("e2e-06-retry-ready");
+                clickLabel(context, "Начать и подключиться");
+                context.waitFor(client -> client.player != null && client.level != null, 1_200);
+                context.waitFor(client -> service.running() && service.runStatus().equals("running") && !service.startFailed && !service.busy, 600);
+                require("running".equals(api.currentRun().status), "backend did not accept retry start");
+                assertEqualsCount(1, eventCalls(api, retryRun.id, "start").size(), "accepted start events after retry");
+                long retryFirst = service.elapsedNowMilliseconds();
+                context.waitFor(client -> service.elapsedNowMilliseconds() >= retryFirst + 100, 100);
+                require(service.elapsedNowMilliseconds() > retryFirst, "timer did not advance after accepted retry start");
+                context.takeScreenshot("e2e-06-retry-started");
+
+                TestDedicatedServerContext retryServer = serverRef.getAndSet(null);
+                if (retryServer != null) {
+                    retryServer.close();
+                    context.waitFor(client -> client.player == null && client.level == null, 400);
+                    context.waitTicks(3);
+                    context.setScreen(TitleScreen::new);
+                    context.waitForScreen(TitleScreen.class);
+                    context.waitFor(client -> client.gui.overlay() == null, 100);
+                }
+                context.waitFor(client -> !service.busy && api.currentRun() != null && api.currentRun().pausedAtMillis >= 0 && !service.running(), 600);
+                api.cancelCurrentRun();
+                context.runOnClient(client -> service.fetch());
+                context.waitFor(client -> !service.busy && service.runId().isEmpty(), 400);
+            });
+
+            evidence.check("E2E-17", "Unlink account button calls logout and clears local configuration and UI", () -> {
+                require(service.hasStoredSession() && service.nickname.equals("TestRunner"), "E2E-17 requires a linked test account");
+                require(storedTokenPresent(), "linked test session must be persisted before logout");
+                int logoutBefore = api.requests("/mod/auth/logout").size();
+                ButtonInfo entry = context.computeOnClient(client -> findButton(client.gui.screen(), "Librium Speedruns", client));
+                require(entry != null && entry.active, "title entry unavailable");
+                click(context, entry);
+                context.waitForScreen(LibriumScreen.class);
+                context.waitFor(client -> findButton(client.gui.screen(), "TestRunner", client) != null, 100);
+                clickLabel(context, "TestRunner");
+                context.waitForScreen(AccountScreen.class);
+                List<String> accountLabels = context.computeOnClient(client -> labels(client.gui.screen()));
+                require(accountLabels.contains("Отвязать аккаунт"), "unlink action is missing: " + accountLabels);
+                context.takeScreenshot("e2e-17-account-before-logout");
+                clickLabel(context, "Отвязать аккаунт");
+                context.waitForScreen(LibriumScreen.class);
+                context.waitFor(client -> !service.busy && !service.hasStoredSession() && service.nickname.isEmpty(), 400);
+                context.waitFor(client -> findButton(client.gui.screen(), "Привязать аккаунт", client) != null, 100);
+                context.waitTicks(2);
+                List<LocalLibriumBackend.RecordedRequest> logouts = api.requests("/mod/auth/logout");
+                require(logouts.size() == logoutBefore + 1, "expected one logout API call");
+                LocalLibriumBackend.RecordedRequest logoutCall = logouts.get(logouts.size() - 1);
+                require(logoutCall.method().equals("POST") && logoutCall.status() == 200, "logout call failed: " + logoutCall.status());
+                require(logoutCall.headers().getOrDefault("authorization", "").startsWith("Bearer lsa_"), "logout call must be bearer-authenticated");
+                require(!storedTokenPresent(), "logout must clear refresh token and tokenApi from the local config");
+                require(service.runId().isEmpty() && !service.running(), "logout must clear local run state");
+                require(service.message.contains("вышли"), "logout notice missing: " + service.message);
+                List<String> menuLabels = context.computeOnClient(client -> labels(client.gui.screen()));
+                require(menuLabels.contains("Привязать аккаунт") && !menuLabels.contains("TestRunner"), "link action did not replace nickname after logout: " + menuLabels);
+                ButtonInfo link = context.computeOnClient(client -> findButton(client.gui.screen(), "Привязать аккаунт", client));
+                require(link != null && link.active, "link account action must be active after logout");
+                context.takeScreenshot("e2e-17-account-unlinked");
+                context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+                context.waitForScreen(TitleScreen.class);
+                context.waitTicks(2);
+            });
+
+            if (full) {
+                // Full's WebSocket suite below needs an authenticated client; restore it through the real UI.
+                pairViaUi(context, api, service);
+                context.waitFor(client -> LibriumRealtime.INSTANCE.state() == RealtimeState.MANUAL_SYNC, 400);
+                context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+                context.waitForScreen(TitleScreen.class);
+                context.waitTicks(2);
+                runRealtimeSuite(context, evidence, api, port);
+            }
         } catch (AssertionError | RuntimeException failure) {
             throw failure;
         } catch (Exception failure) {
@@ -426,6 +689,74 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
         return context.computeOnClient(client -> findButton(client.gui.screen(), label, client));
     }
     private static void clickLabel(ClientGameTestContext context, String label) { click(context, availableButton(context, label)); }
+
+    private static void clickLocalizedButton(ClientGameTestContext context, String translationKey) {
+        context.waitFor(client -> {
+            if (client.gui.screen() == null) return false;
+            ButtonInfo button = findButton(client.gui.screen(), Component.translatable(translationKey).getString(), client);
+            return button != null && button.visible && button.active;
+        }, 200);
+        ButtonInfo button = context.computeOnClient(client -> findButton(client.gui.screen(), Component.translatable(translationKey).getString(), client));
+        require(button != null, "localized button not found: " + translationKey);
+        click(context, button);
+    }
+
+    private static int closedLoopbackPort() {
+        try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+            return socket.getLocalPort();
+        } catch (IOException failure) {
+            throw new RuntimeException(failure);
+        }
+    }
+
+    private static void pairViaUi(ClientGameTestContext context, LocalLibriumBackend api, LibriumService service) {
+        ButtonInfo entry = context.computeOnClient(client -> findButton(client.gui.screen(), "Librium Speedruns", client));
+        require(entry != null && entry.active, "title entry unavailable for realtime session setup");
+        click(context, entry);
+        context.waitForScreen(LibriumScreen.class);
+        int devicesBefore = api.requests("/mod/auth/device").size();
+        clickLabel(context, "Привязать аккаунт");
+        context.waitForScreen(LinkAccountScreen.class);
+        context.waitFor(client -> api.requests("/mod/auth/device").size() == devicesBefore + 1 && !service.code().isEmpty(), 400);
+        api.approve(api.latestUserCode(), true);
+        clickLabel(context, "Проверить подтверждение");
+        context.waitFor(client -> service.nickname.equals("TestRunner") && !service.busy, 400);
+        context.waitFor(client -> findButton(client.gui.screen(), "Готово", client) != null, 100);
+        clickLabel(context, "Готово");
+        context.waitForScreen(LibriumScreen.class);
+        context.waitFor(client -> findButton(client.gui.screen(), "TestRunner", client) != null, 100);
+    }
+
+    /** Accepts one real loopback TCP connection and keeps it unanswered until the client cancels. */
+    private static final class HangingLoopbackListener implements AutoCloseable {
+        private final ServerSocket server;
+        private final CountDownLatch accepted = new CountDownLatch(1);
+        private final java.util.concurrent.atomic.AtomicReference<Socket> client = new java.util.concurrent.atomic.AtomicReference<>();
+        private final Thread thread;
+
+        HangingLoopbackListener() throws IOException {
+            server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+            thread = new Thread(() -> {
+                try (Socket socket = server.accept()) {
+                    client.set(socket);
+                    accepted.countDown();
+                    while (socket.getInputStream().read() != -1) { /* deliberately no protocol response */ }
+                } catch (IOException ignored) { }
+            }, "speedruns-e2e-05-hanging-listener");
+            thread.setDaemon(true);
+            thread.start();
+        }
+
+        int port() { return server.getLocalPort(); }
+        boolean accepted() { return accepted.getCount() == 0; }
+
+        @Override public void close() {
+            try { server.close(); } catch (IOException ignored) { }
+            Socket socket = client.get();
+            if (socket != null) { try { socket.close(); } catch (IOException ignored) { } }
+            try { thread.join(1_000L); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+        }
+    }
 
     private static void runRealtimeSuite(ClientGameTestContext context, GameEvidence evidence, LocalLibriumBackend api, int port) {
         LocalRealtimeServer realtime = null;
