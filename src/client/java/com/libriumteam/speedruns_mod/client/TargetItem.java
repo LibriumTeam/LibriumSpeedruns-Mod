@@ -2,6 +2,7 @@ package com.libriumteam.speedruns_mod.client;
 
 import com.libriumteam.speedruns_mod.TargetIdentity;
 import com.libriumteam.speedruns_mod.client.compat.CompatId;
+import com.libriumteam.speedruns_mod.client.compat.CompatText;
 import com.libriumteam.speedruns_mod.client.compat.ItemCompat;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Item;
@@ -29,8 +30,8 @@ public final class TargetItem {
 
     public static Component name(String id, String fallback, String catalogVersion) {
         Item item = resolve(id, catalogVersion);
-        if (item == Items.AIR) return Component.literal(fallback.isBlank() ? id : fallback);
-        if (!ItemCompat.areComponentsBound(item)) return Component.translatable(item.getDescriptionId());
+        if (item == Items.AIR) return CompatText.literal(fallback.isBlank() ? id : fallback);
+        if (!ItemCompat.areComponentsBound(item)) return CompatText.translatable(item.getDescriptionId());
         return new ItemStack(item).getHoverName();
     }
 }

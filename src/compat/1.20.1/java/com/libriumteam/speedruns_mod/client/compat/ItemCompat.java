@@ -17,6 +17,8 @@ public final class ItemCompat {
         return BuiltInRegistries.ITEM.getOptional(id.unwrap()).orElse(Items.AIR);
     }
 
+    public static String id(Item item) { return BuiltInRegistries.ITEM.getKey(item).toString(); }
+
     public static void drawUnboundPreview(UiGraphics graphics, Item item, int x, int y) {
         graphics.item(new ItemStack(item), x, y);
     }

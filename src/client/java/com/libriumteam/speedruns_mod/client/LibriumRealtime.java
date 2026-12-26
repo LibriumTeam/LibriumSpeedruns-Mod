@@ -11,6 +11,7 @@ import com.libriumteam.speedruns_mod.RealtimeUiPolicy;
 import com.libriumteam.speedruns_mod.RunData;
 import com.libriumteam.speedruns_mod.RunStateOwner;
 import com.libriumteam.speedruns_mod.client.compat.ClientCompat;
+import com.libriumteam.speedruns_mod.client.compat.CompatText;
 import com.libriumteam.speedruns_mod.client.compat.UiGraphics;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
@@ -18,8 +19,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
-import net.minecraft.network.chat.Component;
-import net.minecraft.sounds.SoundEvents;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -156,7 +155,7 @@ public final class LibriumRealtime {
         long now = System.currentTimeMillis();
         if (now < hudUntil && !hudText.isEmpty()) {
             int maxWidth = Math.min(270, Math.max(150, graphics.guiWidth() - 24));
-            var lines = font.split(Component.literal(hudText), maxWidth - 18);
+            var lines = font.split(CompatText.literal(hudText), maxWidth - 18);
             int height = 30 + Math.min(lines.size(), 3) * 10;
             int left = Math.max(6, graphics.guiWidth() - maxWidth - 6);
             graphics.fill(left, 6, left + maxWidth, 6 + height, 0xb0000000);
@@ -394,7 +393,7 @@ public final class LibriumRealtime {
     }
 
     private void playNoticeSound(Minecraft client) {
-        UiSound.play(client.getSoundManager(), SoundEvents.NOTE_BLOCK_PLING.value(), 0.65F);
+        UiSound.play(client.getSoundManager(), ClientCompat.noticeSound(), 0.65F);
     }
 
     private void handleSocketClosed(long socketGeneration, int statusCode, String reason) {

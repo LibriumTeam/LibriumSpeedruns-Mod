@@ -12,6 +12,9 @@ import com.libriumteam.speedruns_mod.client.LinkAccountScreen;
 import com.libriumteam.speedruns_mod.client.RunScreen;
 import com.libriumteam.speedruns_mod.client.TargetItem;
 import com.libriumteam.speedruns_mod.client.compat.ClientCompat;
+import com.libriumteam.speedruns_mod.client.compat.CompatText;
+import com.libriumteam.speedruns_mod.client.compat.ItemCompat;
+import com.libriumteam.speedruns_mod.client.compat.WidgetCompat;
 import com.libriumteam.speedruns_mod.integration.ClientRuntime;
 import com.libriumteam.speedruns_mod.integration.LocalLibriumBackend;
 import com.libriumteam.speedruns_mod.integration.LocalRealtimeServer;
@@ -36,7 +39,6 @@ import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -218,8 +220,8 @@ final class NativeStandaloneSuite {
                         "minecraft:diorite_slab rendered no light near-neutral slab pixels: lightNeutral=" + lightNeutral);
             });
 
-            if ("1.20.1".equals(ClientRuntime.minecraftVersion())) {
-                evidence.check("NATIVE-UI-BACKGROUND", "1.20.1 menu, pairing and assignment screens render the stock background without parent UI bleed-through", () -> {
+            if ("1.20.1".equals(ClientRuntime.minecraftVersion()) || "1.18.2".equals(ClientRuntime.minecraftVersion())) {
+                evidence.check("NATIVE-UI-BACKGROUND", ClientRuntime.minecraftVersion() + " menu, pairing and assignment screens render the stock background without parent UI bleed-through", () -> {
                     require(!backgroundFrames.isEmpty(), "no native UI background frames were captured");
                     int[] layout = h.onClient(c -> new int[] {
                             Math.max(1, (int) Math.round(c.getWindow().getGuiScale())),
@@ -295,9 +297,7 @@ final class NativeStandaloneSuite {
                         .anyMatch(request -> request.status() == 200 && request.body().contains("\"type\":\"disconnect\"")), "pause already sent");
                 h.runOnClient(() -> {
                     Minecraft client = h.rawClient();
-                    if (client.getConnection() != null) {
-                        client.getConnection().getConnection().disconnect(Component.literal("Native " + ClientRuntime.minecraftVersion() + " pause check"));
-                    }
+                    ClientCompat.disconnectWorld(client, CompatText.literal("Native " + ClientRuntime.minecraftVersion() + " pause check"));
                 });
                 h.waitFor("disconnected world", c -> c.player == null && c.level == null
                         && (c.screen instanceof JoinMultiplayerScreen || c.screen instanceof DisconnectedScreen), 400);
@@ -418,9 +418,9 @@ final class NativeStandaloneSuite {
                     double scaleX = (double) h.rawClient().getWindow().getScreenWidth() / h.rawClient().getWindow().getGuiScaledWidth();
                     double scaleY = (double) h.rawClient().getWindow().getScreenHeight() / h.rawClient().getWindow().getGuiScaledHeight();
                     for (AbstractWidget widget : ClientCompat.screenWidgets(h.rawClient().screen)) {
-                        if (widget instanceof Button button && button.active && com.libriumteam.speedruns_mod.client.compat.WidgetCompat.isVisible(button)) {
-                            return new ClientHarness.ButtonInfo(button.getX(), button.getY(), button.getWidth(), button.getHeight(),
-                                    true, true, scaleX, scaleY, button.getMessage().getString());
+                        if (widget instanceof Button button && WidgetCompat.isActive(button) && WidgetCompat.isVisible(button)) {
+                            return new ClientHarness.ButtonInfo(WidgetCompat.x(button), WidgetCompat.y(button), WidgetCompat.width(button), WidgetCompat.height(button),
+                                    true, true, scaleX, scaleY, WidgetCompat.message(button).getString());
                         }
                     }
                     return null;
@@ -625,7 +625,7 @@ final class NativeStandaloneSuite {
         var inventory = client.player.getInventory();
         for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
             ItemStack stack = inventory.getItem(slot);
-            if (!stack.isEmpty() && BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals(id)) count += stack.getCount();
+            if (!stack.isEmpty() && ItemCompat.id(stack.getItem()).equals(id)) count += stack.getCount();
         }
         return count;
     }

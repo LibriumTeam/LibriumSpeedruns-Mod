@@ -84,8 +84,8 @@ final class ClientHarness {
                 // tasks. Polling actions are safe to resubmit; side-effecting actions complete quickly.
                 if (System.nanoTime() > overallDeadline) {
                     LOGGER.error("Client action timeout task={} attempts={} ticks={} pendingClientTasks={} screen={}",
-                            taskId, attempt, ticks.get(), client.getPendingTasksCount(),
-                            client.screen == null ? "null" : client.screen.getClass().getName());
+                            taskId, attempt, ticks.get(), ClientCompat.pendingTasks(client),
+                            ClientCompat.screen(client) == null ? "null" : ClientCompat.screen(client).getClass().getName());
                     throw new RuntimeException("Client action did not complete", dropped);
                 }
                 sleep(25);
@@ -159,9 +159,9 @@ final class ClientHarness {
         double scaleX = (double) client.getWindow().getScreenWidth() / client.getWindow().getGuiScaledWidth();
         double scaleY = (double) client.getWindow().getScreenHeight() / client.getWindow().getGuiScaledHeight();
         for (AbstractWidget widget : ClientCompat.screenWidgets(screen)) {
-            if (widget instanceof Button button && button.getMessage().getString().equals(label)) {
-                return new ButtonInfo(button.getX(), button.getY(), button.getWidth(), button.getHeight(),
-                        WidgetCompat.isVisible(button), button.active, scaleX, scaleY, label);
+            if (widget instanceof Button button && WidgetCompat.message(button).getString().equals(label)) {
+                return new ButtonInfo(WidgetCompat.x(button), WidgetCompat.y(button), WidgetCompat.width(button), WidgetCompat.height(button),
+                        WidgetCompat.isVisible(button), WidgetCompat.isActive(button), scaleX, scaleY, label);
             }
         }
         return null;
@@ -190,7 +190,7 @@ final class ClientHarness {
     List<String> labels(Screen screen) {
         List<String> result = new ArrayList<>();
         if (screen != null) {
-            for (AbstractWidget widget : ClientCompat.screenWidgets(screen)) result.add(widget.getMessage().getString());
+            for (AbstractWidget widget : ClientCompat.screenWidgets(screen)) result.add(WidgetCompat.message(widget).getString());
         }
         return result;
     }

@@ -1,5 +1,6 @@
 package com.libriumteam.speedruns_mod.client.compat;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import java.net.URI;
 import java.util.List;
 import java.util.function.Supplier;
@@ -9,6 +10,7 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.gui.screens.FaviconTexture;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.ServerStatusPinger;
@@ -47,6 +49,10 @@ public final class ClientCompat {
     public static void setSubtitle(Minecraft client, Component text) { client.gui.hud.setSubtitle(text); }
     public static void setTitle(Minecraft client, Component text) { client.gui.hud.setTitle(text); }
     public static void sendSystemMessage(Minecraft client, Component text) { client.player.sendSystemMessage(text); }
+
+    public static void disconnectWorld(Minecraft client, Component reason) {
+        if (client.getConnection() != null) client.getConnection().getConnection().disconnect(reason);
+    }
 
     public static ServerData createServerData(String name, String address) {
         return new ServerData(name, address, ServerData.Type.OTHER);
@@ -102,4 +108,48 @@ public final class ClientCompat {
         manager.play(new SimpleSoundInstance(sound.location(), SoundSource.UI, 0.25F, pitch,
                 SoundInstance.createUnseededRandom(), false, 0, SoundInstance.Attenuation.NONE, 0.0, 0.0, 0.0, true));
     }
-}
+
+    public interface ServerIcon {
+        void update(byte[] pngBytes);
+        CompatId texture();
+        void close();
+    }
+
+    public static byte[] serverIconBytes(ServerData data) { return data.getIconBytes(); }
+
+    public static ServerIcon createServerIcon(Minecraft client, String address) {
+        return new FaviconServerIcon(client, address);
+    }
+
+    public static boolean serverHasPlayersStatus(ServerData data) {
+        return data.players != null;
+    }
+
+    public static net.minecraft.sounds.SoundEvent noticeSound() {
+        return net.minecraft.sounds.SoundEvents.NOTE_BLOCK_PLING.value();
+    }
+
+    public static net.minecraft.sounds.SoundEvent finishSound() {
+        return net.minecraft.sounds.SoundEvents.PLAYER_LEVELUP;
+    }
+
+
+    private static final class FaviconServerIcon implements ServerIcon {
+        private final FaviconTexture icon;
+
+        private FaviconServerIcon(Minecraft client, String address) {
+            this.icon = FaviconTexture.forServer(client.getTextureManager(), address);
+        }
+
+        @Override public void update(byte[] pngBytes) {
+            if (pngBytes == null) { icon.clear(); return; }
+            try { icon.upload(NativeImage.read(pngBytes)); }
+            catch (Exception failure) { icon.clear(); }
+        }
+
+        @Override public CompatId texture() {
+            return CompatId.fromNamespaceAndPath(icon.textureLocation().getNamespace(), icon.textureLocation().getPath());
+        }
+
+        @Override public void close() { icon.close(); }
+    }}

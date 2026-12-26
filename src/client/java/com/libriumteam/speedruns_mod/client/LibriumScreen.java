@@ -4,12 +4,12 @@ import com.libriumteam.speedruns_mod.RunStateOwner;
 import com.libriumteam.speedruns_mod.client.compat.ClientCompat;
 import com.libriumteam.speedruns_mod.client.compat.CompatId;
 import com.libriumteam.speedruns_mod.client.compat.CompatScreen;
+import com.libriumteam.speedruns_mod.client.compat.CompatText;
 import com.libriumteam.speedruns_mod.client.compat.UiGraphics;
 import com.libriumteam.speedruns_mod.client.compat.WidgetCompat;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.network.chat.Component;
@@ -21,32 +21,32 @@ public class LibriumScreen extends CompatScreen {
     private Button account, taskButton, reconnect;
     private Object playerSkin;
     private int buttonX, buttonY;
-    public LibriumScreen(Screen parent){super(Component.literal("Librium Speedruns"));this.parent=parent;}
+    public LibriumScreen(Screen parent){super(CompatText.literal("Librium Speedruns"));this.parent=parent;}
     @Override protected void init(){
         buttonX=width/2-110;buttonY=height/2-48;
         playerSkin=ClientCompat.createSkinLookup(minecraft);
-        account=addRenderableWidget(Button.builder(Component.empty(),b->{
+        account=addRenderableWidget(WidgetCompat.button(CompatText.empty(),b->{
             if (!s.nickname.isEmpty()) ClientCompat.setScreen(minecraft,new AccountScreen(this));
             else if (s.hasStoredSession()) s.restoreAccount();
             else {ClientCompat.setScreen(minecraft,new LinkAccountScreen(this));s.login();}
-        }).bounds(buttonX,buttonY,220,20).build());
-        addRenderableWidget(Button.builder(Component.literal("Открыть сайт Librium"),b->openSite(s.site+"/speedruns/start")).bounds(buttonX,buttonY+24,220,20).build());
-        taskButton=addRenderableWidget(Button.builder(Component.literal("Ваше задание"),b->openRun(this)).bounds(buttonX,buttonY+48,220,20).build());
-        addRenderableWidget(Button.builder(Component.translatable("gui.back"),b->onClose()).bounds(buttonX,buttonY+72,220,20).build());
-        reconnect=addRenderableWidget(Button.builder(Component.literal("Подключить этот клиент"),b->{if(LibriumRealtime.INSTANCE.state()==com.libriumteam.speedruns_mod.RealtimeState.SESSION_SUPERSEDED)LibriumRealtime.INSTANCE.resumeAfterSuperseded();else LibriumRealtime.INSTANCE.retry();}).bounds(buttonX,buttonY+96,220,20).build());
+        },buttonX,buttonY,220,20));
+        addRenderableWidget(WidgetCompat.button(CompatText.literal("Открыть сайт Librium"),b->openSite(s.site+"/speedruns/start"),buttonX,buttonY+24,220,20));
+        taskButton=addRenderableWidget(WidgetCompat.button(CompatText.literal("Ваше задание"),b->openRun(this),buttonX,buttonY+48,220,20));
+        addRenderableWidget(WidgetCompat.button(CompatText.translatable("gui.back"),b->onClose(),buttonX,buttonY+72,220,20));
+        reconnect=addRenderableWidget(WidgetCompat.button(CompatText.literal("Подключить этот клиент"),b->{if(LibriumRealtime.INSTANCE.state()==com.libriumteam.speedruns_mod.RealtimeState.SESSION_SUPERSEDED)LibriumRealtime.INSTANCE.resumeAfterSuperseded();else LibriumRealtime.INSTANCE.retry();},buttonX,buttonY+96,220,20));
         updateAccount();
     }
     private void updateAccount(){
         if (account != null) {
-            account.setMessage(Component.literal(!s.nickname.isEmpty() ? s.nickname : s.hasStoredSession() ? "Проверить аккаунт" : "Привязать аккаунт"));
-            account.active = !s.busy;
+            WidgetCompat.setMessage(account,CompatText.literal(!s.nickname.isEmpty() ? s.nickname : s.hasStoredSession() ? "Проверить аккаунт" : "Привязать аккаунт"));
+            WidgetCompat.setActive(account,!s.busy);
         }
         if (reconnect != null) {
             var state = LibriumRealtime.INSTANCE.state();
             boolean available = s.hasStoredSession() && (state.canRetry() || state == com.libriumteam.speedruns_mod.RealtimeState.SESSION_SUPERSEDED);
             WidgetCompat.setVisible(reconnect, available);
-            reconnect.active = available;
-            reconnect.setMessage(Component.literal(state.action()));
+            WidgetCompat.setActive(reconnect, available);
+            WidgetCompat.setMessage(reconnect,CompatText.literal(state.action()));
         }
     }
     @Override public void tick(){super.tick();updateAccount();}
@@ -88,14 +88,14 @@ public class LibriumScreen extends CompatScreen {
         };
         if (s.hasStoredSession()) g.centeredText(font,LibriumRealtime.INSTANCE.stateMessage(),width/2,Math.max(32,buttonY-12),realtimeColor);
         if(s.nickname.isEmpty())drawIcon(g,account,MenuIcons.TRIPWIRE_HOOK);
-        else ClientCompat.drawPlayerFace(g,playerSkin,iconX(account),account.getY()+2,16);
+        else ClientCompat.drawPlayerFace(g,playerSkin,iconX(account),WidgetCompat.y(account)+2,16);
         drawIcon(g,taskButton,MenuIcons.BLAZE_POWDER);
         RunStateOwner.Snapshot run=s.runSnapshot();
         if(run.hasRun())g.centeredText(font,run.address()+" • "+run.targetName(),width/2,buttonY+122,0xffffdd66);
-        g.centeredText(font,Component.literal(s.message),width/2,height-16,0xffdddddd);
+        g.centeredText(font,CompatText.literal(s.message),width/2,height-16,0xffdddddd);
     }
-    private int iconX(Button button){return Math.max(button.getX()+3,button.getX()+button.getWidth()/2-font.width(button.getMessage())/2-20);}
-    private void drawIcon(UiGraphics g,Button button,CompatId texture){MenuIcons.draw(g,texture,iconX(button),button.getY()+2);}
+    private int iconX(Button button){return Math.max(WidgetCompat.x(button)+3,WidgetCompat.x(button)+WidgetCompat.width(button)/2-font.width(WidgetCompat.message(button))/2-20);}
+    private void drawIcon(UiGraphics g,Button button,CompatId texture){MenuIcons.draw(g,texture,iconX(button),WidgetCompat.y(button)+2);}
     static void openSite(String url){try {ClientCompat.openUri(URI.create(url));} catch(Exception e){LibriumService.INSTANCE.message="Не удалось открыть браузер";}}
     @Override public void onClose(){ClientCompat.setScreen(minecraft,parent);}
 }

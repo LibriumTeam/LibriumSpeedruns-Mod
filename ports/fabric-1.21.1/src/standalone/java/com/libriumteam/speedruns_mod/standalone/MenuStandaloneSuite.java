@@ -135,8 +135,12 @@ final class MenuStandaloneSuite {
             double[] searchTarget = h.onClient(c -> {
                 for (Object child : c.screen.children()) {
                     if (child instanceof net.minecraft.client.gui.components.AbstractWidget widget
-                            && widget instanceof net.minecraft.client.gui.components.EditBox && widget.active && widget.visible) {
-                        return new double[] {widget.getX() + widget.getWidth() / 2.0, widget.getY() + widget.getHeight() / 2.0};
+                            && widget instanceof net.minecraft.client.gui.components.EditBox
+                            && com.libriumteam.speedruns_mod.client.compat.WidgetCompat.isActive(widget)
+                            && com.libriumteam.speedruns_mod.client.compat.WidgetCompat.isVisible(widget)) {
+                        return new double[] {
+                                com.libriumteam.speedruns_mod.client.compat.WidgetCompat.x(widget) + com.libriumteam.speedruns_mod.client.compat.WidgetCompat.width(widget) / 2.0,
+                                com.libriumteam.speedruns_mod.client.compat.WidgetCompat.y(widget) + com.libriumteam.speedruns_mod.client.compat.WidgetCompat.height(widget) / 2.0};
                     }
                 }
                 return null;
@@ -185,7 +189,8 @@ final class MenuStandaloneSuite {
             // Mod Menu 7.2.2 (Minecraft 1.20.1) adds it as an anonymous ModsScreen$1 ImageButton.
             h.waitFor("Mod Menu configure button", c -> {
                 AbstractWidget widget = findModMenuConfigureButton(c.screen);
-                return widget != null && isWidgetVisible(widget) && widget.active;
+                return widget != null && isWidgetVisible(widget)
+                        && com.libriumteam.speedruns_mod.client.compat.WidgetCompat.isActive(widget);
             }, 100);
             h.waitTicks(2);
             h.takeScreenshot("e2e-18-modmenu-librium-selected");
@@ -193,10 +198,16 @@ final class MenuStandaloneSuite {
                 AbstractWidget widget = findModMenuConfigureButton(c.screen);
                 double scaleX = (double) c.getWindow().getScreenWidth() / c.getWindow().getGuiScaledWidth();
                 double scaleY = (double) c.getWindow().getScreenHeight() / c.getWindow().getGuiScaledHeight();
-                return new ClientHarness.ButtonInfo(widget.getX(), widget.getY(), widget.getWidth(), widget.getHeight(),
-                        isWidgetVisible(widget), widget.active, scaleX, scaleY,
+                return new ClientHarness.ButtonInfo(
+                        com.libriumteam.speedruns_mod.client.compat.WidgetCompat.x(widget),
+                        com.libriumteam.speedruns_mod.client.compat.WidgetCompat.y(widget),
+                        com.libriumteam.speedruns_mod.client.compat.WidgetCompat.width(widget),
+                        com.libriumteam.speedruns_mod.client.compat.WidgetCompat.height(widget),
+                        isWidgetVisible(widget),
+                        com.libriumteam.speedruns_mod.client.compat.WidgetCompat.isActive(widget),
+                        scaleX, scaleY,
                         widget instanceof net.minecraft.client.gui.components.Button button
-                                ? button.getMessage().getString() : "");
+                                ? com.libriumteam.speedruns_mod.client.compat.WidgetCompat.message(button).getString() : "");
             });
             require(configure != null && configure.visible() && configure.active(), "Mod Menu configure button is not active for Librium");
             h.click(configure);
@@ -255,7 +266,7 @@ final class MenuStandaloneSuite {
             String type = widget.getClass().getName();
             if (type.equals("com.terraformersmc.modmenu.gui.ModsScreen$1")) return widget;
             if (widget instanceof net.minecraft.client.gui.components.Button button
-                    && "Configure...".equals(button.getMessage().getString())) return widget;
+                    && "Configure...".equals(com.libriumteam.speedruns_mod.client.compat.WidgetCompat.message(button).getString())) return widget;
         }
         return null;
     }

@@ -7,12 +7,12 @@ import com.libriumteam.speedruns_mod.TargetIdentity;
 import com.libriumteam.speedruns_mod.client.compat.ClientCompat;
 import com.libriumteam.speedruns_mod.client.compat.ClientEventsCompat;
 import com.libriumteam.speedruns_mod.client.compat.CompatId;
+import com.libriumteam.speedruns_mod.client.compat.CompatText;
 import com.libriumteam.speedruns_mod.client.compat.WidgetCompat;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
-import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.client.gui.components.Button;
@@ -33,44 +33,44 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
         ClientEventsCompat.onScreenInit((client,screen,w,h)->{
             if(screen instanceof TitleScreen){
                 var buttons=ClientCompat.screenWidgets(screen);
-                var multiplayer=buttons.stream().filter(button->button.getMessage().getString().equals(Component.translatable("menu.multiplayer").getString())).findFirst().orElse(null);
+                var multiplayer=buttons.stream().filter(button->WidgetCompat.message(button).getString().equals(CompatText.translatable("menu.multiplayer").getString())).findFirst().orElse(null);
                 if(multiplayer!=null){
-                    int after=multiplayer.getY();
-                    for(var button:buttons)if(button.getY()>after)button.setY(button.getY()+24);
-                    int bottom=buttons.stream().mapToInt(button->button.getY()+button.getHeight()).max().orElse(0);
+                    int after=WidgetCompat.y(multiplayer);
+                    for(var button:buttons)if(WidgetCompat.y(button)>after)WidgetCompat.setY(button,WidgetCompat.y(button)+24);
+                    int bottom=buttons.stream().mapToInt(button->WidgetCompat.y(button)+WidgetCompat.height(button)).max().orElse(0);
                     int offset=Math.max(0,bottom-(h-4));
-                    if(offset>0)for(var button:buttons)button.setY(button.getY()-offset);
-                    Button speedruns = Button.builder(Component.literal("Librium Speedruns"),
-                            b -> ClientCompat.setScreen(client, new LibriumScreen(screen)))
-                            .bounds(multiplayer.getX(), multiplayer.getY()+24, multiplayer.getWidth(), 20).build();
+                    if(offset>0)for(var button:buttons)WidgetCompat.setY(button,WidgetCompat.y(button)-offset);
+                    Button speedruns = WidgetCompat.button(CompatText.literal("Librium Speedruns"),
+                            b -> ClientCompat.setScreen(client, new LibriumScreen(screen)),
+                            WidgetCompat.x(multiplayer), WidgetCompat.y(multiplayer)+24, WidgetCompat.width(multiplayer), 20);
                     buttons.add(speedruns);
 
                     ClientEventsCompat.onAfterExtract(screen, (ignored, graphics, mouseX, mouseY, delta) -> {
-                        if (WidgetCompat.isVisible(speedruns) && speedruns.getWidth() >= client.font.width(speedruns.getMessage()) + 44)
-                            MenuIcons.draw(graphics, MenuIcons.BLAZE_POWDER, speedruns.getX()+5, speedruns.getY()+2);
+                        if (WidgetCompat.isVisible(speedruns) && WidgetCompat.width(speedruns) >= client.font.width(WidgetCompat.message(speedruns)) + 44)
+                            MenuIcons.draw(graphics, MenuIcons.BLAZE_POWDER, WidgetCompat.x(speedruns)+5, WidgetCompat.y(speedruns)+2);
                         if (LibriumRealtime.INSTANCE.hasUnread() && WidgetCompat.isVisible(speedruns)) {
-                            int dotX = speedruns.getX() + speedruns.getWidth() - 10;
-                            int dotY = speedruns.getY() + 7;
+                            int dotX = WidgetCompat.x(speedruns) + WidgetCompat.width(speedruns) - 10;
+                            int dotY = WidgetCompat.y(speedruns) + 7;
                             graphics.fill(dotX - 1, dotY - 1, dotX + 4, dotY + 4, 0xff171717);
                             graphics.fill(dotX, dotY, dotX + 3, dotY + 3, 0xffffcc33);
                         }
                     });
                 }
-            }else if(screen instanceof JoinMultiplayerScreen)ClientCompat.screenWidgets(screen).add(Button.builder(Component.literal("Librium Speedruns"),b->LibriumScreen.openRun(screen)).bounds(w/2-100,8,200,20).build());
+            }else if(screen instanceof JoinMultiplayerScreen)ClientCompat.screenWidgets(screen).add(WidgetCompat.button(CompatText.literal("Librium Speedruns"),b->LibriumScreen.openRun(screen),w/2-100,8,200,20));
             if(screen instanceof DeathScreen && client.level!=null&&!client.level.getLevelData().isHardcore() && (s.runSnapshot().locallyActive()||s.resetPending()||!s.resetNotice.isEmpty())){
-                int firstY=ClientCompat.screenWidgets(screen).stream().mapToInt(button->button.getY()).min().orElse(h/4+72);
-                int nextY=ClientCompat.screenWidgets(screen).stream().mapToInt(button->button.getY()+button.getHeight()).max().orElse(h/4+120)+4;
-                Button restart=Button.builder(Component.literal("Возродиться и начать заново"),b->{
+                int firstY=ClientCompat.screenWidgets(screen).stream().mapToInt(WidgetCompat::y).min().orElse(h/4+72);
+                int nextY=ClientCompat.screenWidgets(screen).stream().mapToInt(button->WidgetCompat.y(button)+WidgetCompat.height(button)).max().orElse(h/4+120)+4;
+                Button restart=WidgetCompat.button(CompatText.literal("Возродиться и начать заново"),b->{
                     if(s.runSnapshot().locallyActive()){s.reset("death");}
                     else if(client.player!=null){restartAfterRespawn=true;client.player.respawn();ClientCompat.setScreen(client,null);}
-                }).bounds(w/2-100,Math.min(h-24,nextY),200,20).build();
-                restart.active=false;
+                },w/2-100,Math.min(h-24,nextY),200,20);
+                WidgetCompat.setActive(restart,false);
                 ClientCompat.screenWidgets(screen).add(restart);
                 int[] deathScreenTicks={0};
                 ScreenEvents.afterTick(screen).register(ignored->{
                     RunStateOwner.Snapshot run=s.runSnapshot();
-                    restart.setMessage(Component.literal(run.resetPending()?"Сбрасываем попытку...":run.locallyActive()?"Повторить сброс попытки":"Возродиться и начать заново"));
-                    restart.active=++deathScreenTicks[0]>=20&&!s.busy&&!run.resetPending()&&run.hasRun()&&(run.locallyActive()||run.status().equals("issued"));
+                    WidgetCompat.setMessage(restart,CompatText.literal(run.resetPending()?"Сбрасываем попытку...":run.locallyActive()?"Повторить сброс попытки":"Возродиться и начать заново"));
+                    WidgetCompat.setActive(restart,++deathScreenTicks[0]>=20&&!s.busy&&!run.resetPending()&&run.hasRun()&&(run.locallyActive()||run.status().equals("issued")));
                 });
                 ClientEventsCompat.onAfterExtract(screen,(ignored,graphics,mouseX,mouseY,delta)->{
                     RunStateOwner.Snapshot run=s.runSnapshot();
@@ -137,7 +137,7 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
             var client=net.minecraft.client.Minecraft.getInstance();if(client.player==null||client.level==null)return;
             if(!s.resetNotice.isEmpty()){
                 int textWidth=Math.max(80,Math.min(260,graphics.guiWidth()-24));
-                var lines=client.font.split(Component.literal(s.resetNotice),textWidth);
+                var lines=client.font.split(CompatText.literal(s.resetNotice),textWidth);
                 graphics.fill(6,6,textWidth+18,24+Math.min(lines.size(),3)*10,0xb0000000);
                 graphics.text(client.font,"Librium Speedruns",10,9,0xffffffff,true);
                 for(int i=0;i<Math.min(lines.size(),3);i++)graphics.text(client.font,lines.get(i),10,22+i*10,0xffffdd66,true);
@@ -160,14 +160,14 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
     private static void showFinish(Minecraft client, Component item, long seconds) {
         String time = String.format("%02d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60);
         ClientCompat.resetTitleTimes(client);
-        ClientCompat.setSubtitle(client, Component.literal(client.font.plainSubstrByWidth(
+        ClientCompat.setSubtitle(client, CompatText.literal(client.font.plainSubstrByWidth(
                 item.getString(), (client.getWindow().getGuiScaledWidth()-16)/2)));
         String title = client.font.width("Предмет получен!") * 4 <= client.getWindow().getGuiScaledWidth()-16
                 ? "Предмет получен!" : "Получено!";
-        ClientCompat.setTitle(client, Component.literal(title).withStyle(ChatFormatting.GOLD));
-        ClientCompat.sendSystemMessage(client, Component.literal("Забег завершён за " + time + " — ")
+        ClientCompat.setTitle(client, CompatText.literal(title).withStyle(ChatFormatting.GOLD));
+        ClientCompat.sendSystemMessage(client, CompatText.literal("Забег завершён за " + time + " — ")
                 .withStyle(ChatFormatting.GREEN).append(item.copy().withStyle(ChatFormatting.GOLD)));
-        UiSound.play(client.getSoundManager(), SoundEvents.PLAYER_LEVELUP, 1.0F);
+        UiSound.play(client.getSoundManager(), ClientCompat.finishSound(), 1.0F);
     }
 
     private static int countTarget(net.minecraft.client.Minecraft client,RunStateOwner.Snapshot run){String clientId=TargetIdentity.clientItemId(run.targetId(),run.version());if(!TargetIdentity.isUsableInventoryTarget(clientId))return 0;var expected=TargetItem.resolve(run.targetId(),run.version());if(expected==Items.AIR)return 0;return ClientCompat.countInventoryItem(client.player,expected);}
