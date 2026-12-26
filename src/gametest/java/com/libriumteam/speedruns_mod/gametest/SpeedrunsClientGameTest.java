@@ -57,7 +57,10 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
         try {
             smoke(context, evidence);
             runStandardFlow(context, evidence, full);
-            if (full) runFullSuite(context, evidence);
+            if (full) {
+                runFullSuite(context, evidence);
+                captureNoModMenuTitleEvidence(context);
+            }
             try {
                 evidence.complete();
             } catch (java.io.IOException persistenceFailure) {
@@ -112,6 +115,14 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
             context.waitForScreen(TitleScreen.class);
             context.waitTicks(1);
             require(context.computeOnClient(client -> findButton(client.gui.screen(), "Librium Speedruns", client)) != null, "title entry did not return after closing the screen");
+        });
+        evidence.check("E2E-19", "Real client without Mod Menu exposes Librium through the title screen", () -> {
+            require(FabricLoader.getInstance().isModLoaded("speedruns-mod"), "production mod is not loaded");
+            require(!FabricLoader.getInstance().isModLoaded("modmenu"), "Mod Menu must not be loaded in the no-Mod-Menu profile");
+            context.waitForScreen(TitleScreen.class);
+            ButtonInfo titleEntry = context.computeOnClient(client -> findButton(client.gui.screen(), "Librium Speedruns", client));
+            require(titleEntry != null && titleEntry.visible && titleEntry.active, "Librium Speedruns title entry is missing without Mod Menu");
+            require(titleEntry.width >= 100 && titleEntry.height >= 16, "Librium Speedruns title entry is not interactive without Mod Menu");
         });
     }
 
@@ -600,6 +611,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
                 context.getInput().pressKey(InputConstants.KEY_ESCAPE);
                 context.waitForScreen(TitleScreen.class);
                 context.waitTicks(2);
+                if (!full) captureNoModMenuTitleEvidence(context);
             });
 
             if (full) {
@@ -610,6 +622,8 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
                 context.waitForScreen(TitleScreen.class);
                 context.waitTicks(2);
                 runRealtimeSuite(context, evidence, api, port);
+                api.relocateToPort(port);
+                prepareRestartSession(context, evidence, api, service, port);
             }
         } catch (AssertionError | RuntimeException failure) {
             throw failure;
@@ -730,6 +744,81 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
         clickLabel(context, "Готово");
         context.waitForScreen(LibriumScreen.class);
         context.waitFor(client -> findButton(client.gui.screen(), "TestRunner", client) != null, 100);
+    }
+
+    private static void prepareRestartSession(ClientGameTestContext context, GameEvidence evidence,
+                                              LocalLibriumBackend api, LibriumService service, int port) {
+        evidence.check("E2E-16-PREP", "Real UI pairing saves a refresh-only loopback config for the second client process", () -> {
+            int devicesBefore = api.requests("/mod/auth/device").size();
+            int tokensBefore = api.requests("/mod/auth/token").size();
+            int meBefore = api.requests("/mod/auth/me").size();
+            pairViaUi(context, api, service);
+            require(service.hasStoredSession() && service.nickname.equals("TestRunner"),
+                    "E2E-16-PREP requires the real UI pairing to establish TestRunner");
+            Path config = FabricLoader.getInstance().getConfigDir().resolve("librium-speedruns.json");
+            require(Files.exists(config), "linked account did not persist the isolated test config");
+            JsonObject root = JsonParser.parseString(Files.readString(config, StandardCharsets.UTF_8)).getAsJsonObject();
+            Set<String> keys = root.keySet();
+            boolean hasRefresh = root.has("refreshToken") && root.get("refreshToken").isJsonPrimitive()
+                    && !root.get("refreshToken").getAsString().isEmpty();
+            String expectedSite = "http://127.0.0.1:" + port;
+            String expectedApi = expectedSite + "/speedruns";
+            boolean loopback = root.has("site") && root.get("site").isJsonPrimitive()
+                    && expectedSite.equals(root.get("site").getAsString())
+                    && root.has("api") && root.get("api").isJsonPrimitive()
+                    && expectedApi.equals(root.get("api").getAsString());
+            boolean tokenApiBound = root.has("tokenApi") && root.get("tokenApi").isJsonPrimitive()
+                    && expectedApi.equals(root.get("tokenApi").getAsString());
+            require(keys.equals(Set.of("site", "api", "refreshToken", "tokenApi")),
+                    "saved config must contain only refresh-only fields, keys=" + keys);
+            require(hasRefresh, "saved config has no fixture refresh token for the restart");
+            require(loopback, "saved config is not bound to the isolated loopback API");
+            require(tokenApiBound, "saved refresh token is not bound to the loopback API");
+            int deviceDelta = api.requests("/mod/auth/device").size() - devicesBefore;
+            int tokenDelta = api.requests("/mod/auth/token").size() - tokensBefore;
+            int meDelta = api.requests("/mod/auth/me").size() - meBefore;
+            require(deviceDelta == 1 && tokenDelta == 1 && meDelta == 1,
+                    "unexpected pairing request counts: device=" + deviceDelta + " token=" + tokenDelta + " me=" + meDelta);
+
+            context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+            context.waitForScreen(TitleScreen.class);
+            context.waitTicks(2);
+
+            JsonObject observation = new JsonObject();
+            observation.addProperty("suite", "full");
+            observation.addProperty("gameDir", FabricLoader.getInstance().getGameDir().getFileName().toString());
+            observation.addProperty("pid", ProcessHandle.current().pid());
+            observation.addProperty("generatedAt", Instant.now().toString());
+            observation.addProperty("uiPairingCompleted", true);
+            observation.addProperty("refreshOnlySaved", true);
+            observation.addProperty("accessTokenPersisted", false);
+            observation.addProperty("loopbackApi", loopback);
+            observation.addProperty("tokenApiBound", tokenApiBound);
+            observation.addProperty("storedRefreshTokenPresent", hasRefresh);
+            observation.addProperty("configKeyCount", keys.size());
+            observation.addProperty("configKeyNames", String.join(",", keys.stream().sorted().toList()));
+            observation.addProperty("deviceCodeRequests", deviceDelta);
+            observation.addProperty("tokenRequests", tokenDelta);
+            observation.addProperty("meRequests", meDelta);
+            try {
+                Path artifact = Path.of(System.getProperty("speedruns.test.artifactDir", "build/ci/client-metadata"))
+                        .resolve("restart-prep-observations.json");
+                Files.createDirectories(artifact.getParent());
+                Files.writeString(artifact, new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(observation), StandardCharsets.UTF_8);
+            } catch (IOException failure) {
+                throw new RuntimeException("Failed to write restart prep observations", failure);
+            }
+        });
+    }
+
+    private static void captureNoModMenuTitleEvidence(ClientGameTestContext context) {
+        require(!FabricLoader.getInstance().isModLoaded("modmenu"), "no-Mod-Menu profile unexpectedly loaded Mod Menu");
+        context.waitForScreen(TitleScreen.class);
+        context.waitFor(client -> client.gui.overlay() == null, 100);
+        context.waitTicks(2);
+        ButtonInfo entry = context.computeOnClient(client -> findButton(client.gui.screen(), "Librium Speedruns", client));
+        require(entry != null && entry.visible && entry.active, "Librium Speedruns title entry unavailable for no-Mod-Menu PNG");
+        context.takeScreenshot("e2e-19-title-without-modmenu");
     }
 
     /** Accepts one real loopback TCP connection and keeps it unanswered until the client cancels. */

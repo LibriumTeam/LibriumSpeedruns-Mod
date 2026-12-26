@@ -11,6 +11,8 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -81,6 +83,13 @@ public final class LocalLibriumBackend implements AutoCloseable {
     private HttpServer server; private ExecutorService executor; private int port;
     private Session currentSession; private Run currentRun;
     private TokenLatch pendingTokenLatch;
+    private boolean testControlEnabled;
+    private boolean seededFromPreviousConfig;
+    private boolean previousConfigRefreshOnly;
+    private boolean previousConfigLoopback;
+    private boolean previousConfigTokenApiBound;
+    private String seededRefreshToken = "";
+    private Path observedConfigPath;
 
     public LocalLibriumBackend() { this(20, 0); }
     public LocalLibriumBackend(int maxDevices) { this(maxDevices, 0); }
@@ -108,8 +117,76 @@ public final class LocalLibriumBackend implements AutoCloseable {
     }
     public synchronized void restart() { if (server == null) start(port); }
     /** Test-only: move the HTTP fixture to an ephemeral loopback port while keeping sessions and run state. */
-    public synchronized int relocateToRandomPort() { stop(); start(0); return port; }
+    public synchronized int relocateToRandomPort() { return relocateToPort(0); }
+    /** Test-only: move the HTTP fixture to the requested loopback port while keeping sessions and run state. */
+    public synchronized int relocateToPort(int requestedPort) { stop(); start(requestedPort); return port; }
     @Override public synchronized void close() { stop(); }
+
+    /** Test-only: expose a secret-free audit snapshot for the isolated restart/Mod Menu fixture process. */
+    public synchronized void enableTestControl() { testControlEnabled = true; }
+
+    /**
+     * Test-only: seed an ephemeral session with the preserved refresh-only value from the previous real client.
+     * The flag inputs are safe booleans about that file; the token never appears in logs or audit output.
+     */
+    public synchronized void seedRefreshSession(String nickname, String refreshToken,
+                                                boolean refreshOnly, boolean loopback, boolean tokenApiBound,
+                                                Path configPath) {
+        if (refreshToken == null || refreshToken.isBlank()) throw new IllegalArgumentException("refresh token required");
+        Session session = new Session(nickname, newAccess(), refreshToken);
+        accessSessions.put(session.access, session);
+        refreshSessions.put(refreshToken, session);
+        currentSession = session;
+        seededRefreshToken = refreshToken;
+        seededFromPreviousConfig = true;
+        previousConfigRefreshOnly = refreshOnly;
+        previousConfigLoopback = loopback;
+        previousConfigTokenApiBound = tokenApiBound;
+        observedConfigPath = configPath;
+    }
+
+    private JsonObject audit() {
+        JsonObject data = new JsonObject();
+        data.addProperty("seededFromPreviousConfig", seededFromPreviousConfig);
+        data.addProperty("previousConfigRefreshOnly", previousConfigRefreshOnly);
+        data.addProperty("previousConfigLoopback", previousConfigLoopback);
+        data.addProperty("previousConfigTokenApiBound", previousConfigTokenApiBound);
+        data.addProperty("seedRefreshUsed", !seededRefreshToken.isEmpty() && spentRefresh.containsKey(seededRefreshToken));
+        data.addProperty("refreshRotated", !seededRefreshToken.isEmpty() && currentSession != null
+                && currentSession.refresh != null && !currentSession.refresh.equals(seededRefreshToken)
+                && currentSession.refresh.startsWith("lsr_"));
+        data.addProperty("currentNickname", currentSession == null ? "" : currentSession.nickname);
+        List<RecordedRequest> refreshCalls = journal.stream().filter(r -> r.path().endsWith("/mod/auth/refresh")).toList();
+        List<RecordedRequest> meCalls = journal.stream().filter(r -> r.path().endsWith("/mod/auth/me")).toList();
+        data.addProperty("refreshPosts", refreshCalls.size());
+        data.addProperty("refreshOk", !refreshCalls.isEmpty() && refreshCalls.stream().allMatch(r -> r.method().equals("POST") && r.status() == 200));
+        data.addProperty("meGets", meCalls.size());
+        data.addProperty("meOk", !meCalls.isEmpty() && meCalls.stream().allMatch(r -> r.method().equals("GET") && r.status() == 200
+                && r.headers().getOrDefault("authorization", "").startsWith("Bearer ")));
+        data.addProperty("devicePosts", journal.stream().filter(r -> r.path().endsWith("/mod/auth/device")).count());
+        data.addProperty("tokenPosts", journal.stream().filter(r -> r.path().endsWith("/mod/auth/token")).count());
+        data.addProperty("logoutPosts", journal.stream().filter(r -> r.path().endsWith("/mod/auth/logout")).count());
+        boolean configPresent = false, hasRefresh = false, noAccess = false, tokenApiBound = false, refreshChanged = false;
+        if (observedConfigPath != null && Files.exists(observedConfigPath)) {
+            try {
+                JsonObject root = JsonParser.parseString(Files.readString(observedConfigPath, StandardCharsets.UTF_8)).getAsJsonObject();
+                configPresent = true;
+                String storedRefresh = root.has("refreshToken") && root.get("refreshToken").isJsonPrimitive() ? root.get("refreshToken").getAsString() : "";
+                hasRefresh = !storedRefresh.isEmpty();
+                noAccess = !root.has("accessToken");
+                String storedApi = root.has("api") && root.get("api").isJsonPrimitive() ? root.get("api").getAsString() : "";
+                String storedTokenApi = root.has("tokenApi") && root.get("tokenApi").isJsonPrimitive() ? root.get("tokenApi").getAsString() : "";
+                tokenApiBound = !storedApi.isEmpty() && storedApi.equals(storedTokenApi);
+                refreshChanged = hasRefresh && !storedRefresh.equals(seededRefreshToken);
+            } catch (Exception ignored) { }
+        }
+        data.addProperty("storedConfigPresent", configPresent);
+        data.addProperty("storedConfigHasRefresh", hasRefresh);
+        data.addProperty("storedConfigNoAccessToken", noAccess);
+        data.addProperty("storedConfigTokenApiBound", tokenApiBound);
+        data.addProperty("storedConfigRefreshChanged", refreshChanged);
+        return data;
+    }
 
     public synchronized void failNext(String pathSuffix, int status, String code) { faults.add(new Fault(pathSuffix, FaultKind.STATUS, status, code, null, 0)); }
     public synchronized void rawNext(String pathSuffix, int status, String raw) { faults.add(new Fault(pathSuffix, FaultKind.RAW, status, "", raw, 0)); }
@@ -208,6 +285,11 @@ public final class LocalLibriumBackend implements AutoCloseable {
     }
 
     private Reply route(String method, String path, Map<String, String> headers, String body) {
+        if (path.equals("/__modci/audit")) {
+            requireMethod(method, "GET");
+            if (!testControlEnabled) throw new ApiProblem(404, "NOT_FOUND");
+            return new Reply(200, ok(audit()));
+        }
         if (path.equals("/mod/auth/device")) { requireMethod(method, "POST"); return new Reply(200, ok(device())); }
         if (path.equals("/mod/auth/approve")) { requireMethod(method, "POST"); JsonObject json = strictBody(body, Set.of("userCode", "approve")); String code = text(json, "userCode"); if (!json.get("approve").isJsonPrimitive() || !json.getAsJsonPrimitive("approve").isBoolean()) throw new ApiProblem(400, "INVALID_BODY"); approve(code, json.get("approve").getAsBoolean()); return new Reply(200, ok(new JsonObject())); }
         if (path.equals("/mod/auth/token")) { requireMethod(method, "POST"); return new Reply(200, ok(token(strictBody(body, Set.of("deviceCode"))))); }

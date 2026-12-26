@@ -32,6 +32,7 @@
       "test",
       "integrationTest",
       "clientFullTest",
+      "clientRestartMenuTest",
       "jacocoTestReport"
     ]
   },
@@ -46,13 +47,53 @@
   },
   "graphicsTasks": [
     "clientSmokeTest",
-    "clientFullTest"
+    "clientFullTest",
+    "clientRestartMenuTest"
   ],
   "timeouts": {
     "taskSeconds": 600,
     "probeSeconds": 180
   },
   "scenarios": {
+    "E2E-16": {
+      "name": "Preserved refresh-only authorization across a real client restart",
+      "modes": [
+        "full"
+      ],
+      "tasks": [
+        "clientFullTest",
+        "clientRestartMenuTest"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "E2E-18": {
+      "name": "Real Mod Menu 21.0.3 add-on settings entrypoint",
+      "modes": [
+        "full"
+      ],
+      "tasks": [
+        "clientFullTest",
+        "clientRestartMenuTest"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "E2E-19": {
+      "name": "Real client without Mod Menu exposes Librium from title screen",
+      "modes": [
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "clientSmokeTest"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
     "API-AUTH": {
       "name": "Local API pairing contract",
       "modes": [

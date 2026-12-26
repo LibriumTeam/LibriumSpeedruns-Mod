@@ -37,7 +37,10 @@ fabricApi {
 		enableGameTests = false
 		enableClientGameTests = true
 		eula = true
-		clearRunDirectory = true
+		// The first run is cleared explicitly in its doFirst. Keeping the Gradle-level delete
+		// out of configureLaunch prevents the second profile from deleting the preserved
+		// refresh-only config produced by the completed first/full process.
+		clearRunDirectory = false
 		username = 'Player0'
 	}
 }
@@ -74,11 +77,25 @@ sourceSets {
         compileClasspath += sourceSets.integrationTest.output
         runtimeClasspath += sourceSets.integrationTest.output
     }
+    // Second isolated real-client profile: E2E-16 restart in a new JVM and E2E-18 with real Mod Menu.
+    // Its test mod and Mod Menu runtime dependency are deliberately absent from the release JAR and
+    // from the first/Standard client profile.
+    gametestmenu {
+        compileClasspath += sourceSets.main.output + sourceSets.client.output + sourceSets.integrationTest.output
+        runtimeClasspath += sourceSets.main.output + sourceSets.client.output + sourceSets.integrationTest.output
+    }
 }
 
 configurations {
     integrationTestImplementation.extendsFrom testImplementation
     integrationTestRuntimeOnly.extendsFrom testRuntimeOnly
+    gametestmenuCompileClasspath.extendsFrom compileClasspath, clientCompileClasspath
+    gametestmenuRuntimeClasspath.extendsFrom runtimeClasspath, clientRuntimeClasspath
+}
+
+dependencies {
+    gametestmenuCompileOnly("com.terraformersmc:modmenu:21.0.3") { transitive = false }
+    gametestmenuRuntimeOnly("com.terraformersmc:modmenu:21.0.3") { transitive = false }
 }
 
 tasks.register('integrationTest', Test) {
@@ -97,6 +114,22 @@ tasks.register('integrationTest', Test) {
     }
 }
 tasks.named('compileGametestJava').configure { dependsOn tasks.named('compileIntegrationTestJava') }
+tasks.named('compileGametestmenuJava').configure { dependsOn tasks.named('compileIntegrationTestJava') }
+
+loom.mods {
+    "speedruns-mod-gametest-menu" {
+        sourceSet sourceSets.gametestmenu
+    }
+}
+
+loom.runs.create("clientGameTestMenu") { run ->
+    run.inherit(loom.runs.getByName("clientGameTest"))
+    run.getSourceSet().set("gametestmenu")
+    run.getRunDirectory().set(project.file("build/run/clientGameTestMenu"))
+    run.getSystemProperties().put("fabric.client.gametest", "")
+    run.getSystemProperties().put("fabric.client.gametest.testModResourcesPath", project.file("src/gametestmenu/resources").absolutePath)
+    run.getDisplayName().set("Minecraft Client GameTest (Mod Menu profile)")
+}
 
 jacocoTestReport {
     dependsOn test, integrationTest
@@ -157,6 +190,8 @@ tasks.named('runClientGameTest', JavaExec).configure {
 	doFirst {
 		delete layout.buildDirectory.dir('test-results/client' + (requestedGameSuite == 'full' ? 'FullTest' : 'SmokeTest')).get().asFile
 		delete new File(layout.buildDirectory.dir('ci/client-metadata').get().asFile, "game-checks-${requestedGameSuite}.json")
+		def runDirFile = gameTestRunDir.get().asFile
+		runDirFile.listFiles()?.each { if (it.name != 'eula.txt') it.deleteDir() }
 		def configDir = gameTestRunDir.get().dir('config').asFile
 		configDir.mkdirs()
 		// The file exists before the production client initializer loads LibriumService.
@@ -185,7 +220,7 @@ def stageClientResults = tasks.register('stageClientResults') {
 		}
 		def metadata = new File(ci, 'logs/metadata'); metadata.mkdirs()
 		def clientMetadata = layout.buildDirectory.dir('ci/client-metadata').get().asFile
-		["game-checks-${requestedGameSuite}.json", "game-world-observations-${requestedGameSuite}.json", 'realtime-log-full.json'].each { fileName ->
+		["game-checks-${requestedGameSuite}.json", "game-world-observations-${requestedGameSuite}.json", 'realtime-log-full.json', 'restart-prep-observations.json'].each { fileName ->
 			def sourceFile = new File(clientMetadata, fileName)
 			if (sourceFile.exists()) copy { from sourceFile; into metadata }
 		}
@@ -212,6 +247,148 @@ tasks.register('clientFullTest') {
 	description = 'Runs smoke, end-to-end and visual checks in one real Minecraft 26.3 session.'
 	dependsOn tasks.named('runClientGameTest')
 	finalizedBy stageClientResults
+}
+
+// E2E-16/E2E-18 second real Minecraft profile. It reuses the refresh-only config saved by the
+// completed first/full process, starts a test-only seeded ephemeral loopback fixture on the same
+// port, and runs a second Java/Minecraft process with Mod Menu runtime dependency only here.
+def menuGameTestRunDir = layout.buildDirectory.dir('run/clientGameTestMenu')
+def menuFixtureReady = layout.buildDirectory.file('tmp/seeded-fixture-menu.ready')
+def menuFixturePid = layout.buildDirectory.file('tmp/seeded-fixture-menu.pid')
+def menuFixtureLog = layout.buildDirectory.file('tmp/seeded-fixture-menu.log')
+
+tasks.named('runClientGameTestMenu', JavaExec).configure {
+	group = 'verification'
+	description = 'Runs E2E-16 restart and E2E-18 Mod Menu profile in a second isolated real Minecraft process.'
+	systemProperty 'speedruns.test.suite', 'menu'
+	systemProperty 'speedruns.test.apiPort', gameApiPort.toString()
+	systemProperty 'speedruns.test.junitDir', layout.buildDirectory.dir('test-results/clientMenuTest').get().asFile.absolutePath
+	systemProperty 'speedruns.test.artifactDir', layout.buildDirectory.dir('ci/client-metadata').get().asFile.absolutePath
+	outputs.upToDateWhen { false }
+	dependsOn tasks.named('compileIntegrationTestJava')
+	doFirst {
+		delete layout.buildDirectory.dir('test-results/clientMenuTest').get().asFile
+		delete menuGameTestRunDir.get().asFile
+		def clientMetadata = layout.buildDirectory.dir('ci/client-metadata').get().asFile
+		['game-checks-menu.json', 'restart-menu-observations.json'].each { new File(clientMetadata, it).delete() }
+		def sourceConfig = gameTestRunDir.get().dir('config').file('librium-speedruns.json').asFile
+		if (!sourceConfig.exists()) {
+			throw new GradleException("E2E-16 requires preserved refresh-only config from a completed clientFullTest run (missing ${sourceConfig})")
+		}
+		def parsed
+		try { parsed = new groovy.json.JsonSlurper().parse(sourceConfig) }
+		catch (Exception invalid) { throw new GradleException("Preserved E2E-16 config is not valid JSON (values are not logged)") }
+		def expectedSite = "http://127.0.0.1:${gameApiPort}"
+		def expectedApi = "${expectedSite}/speedruns"
+		if (!(parsed instanceof Map)
+				|| parsed.site != expectedSite
+				|| parsed.api != expectedApi
+				|| parsed.tokenApi != expectedApi
+				|| !(parsed.refreshToken instanceof String)
+				|| parsed.refreshToken.isEmpty()
+				|| parsed.containsKey('accessToken')
+				|| parsed.keySet() != ['site', 'api', 'refreshToken', 'tokenApi'].toSet()) {
+			throw new GradleException("Preserved E2E-16 config is not the expected loopback refresh-only file (values are not logged)")
+		}
+		def configDir = menuGameTestRunDir.get().dir('config').asFile
+		configDir.mkdirs()
+		new File(configDir, 'librium-speedruns.json').bytes = sourceConfig.bytes
+		new File(configDir, 'librium-speedruns-state.json').delete()
+		new File(menuGameTestRunDir.get().asFile, 'eula.txt').text = '#This file was generated by the Librium test harness. As the user opted into accepting the EULA.\neula=true\n'
+		def ready = menuFixtureReady.get().asFile
+		def pidFile = menuFixturePid.get().asFile
+		def logFile = menuFixtureLog.get().asFile
+		ready.delete()
+		pidFile.delete()
+		logFile.parentFile.mkdirs()
+		def javaExe = new File(System.getProperty('java.home'), 'bin/java.exe')
+		if (!javaExe.exists()) javaExe = new File(System.getProperty('java.home'), 'bin/java')
+		def command = [javaExe.absolutePath, '--add-modules', 'jdk.httpserver',
+					   '-cp', sourceSets.integrationTest.runtimeClasspath.asPath,
+					   'com.libriumteam.speedruns_mod.integration.SeededLoopbackFixture',
+					   new File(configDir, 'librium-speedruns.json').absolutePath,
+					   gameApiPort.toString(), ready.absolutePath]
+		def builder = new ProcessBuilder(command)
+		builder.directory(project.projectDir)
+		builder.redirectErrorStream(true)
+		builder.redirectOutput(logFile)
+		def fixture = builder.start()
+		pidFile.text = fixture.pid().toString()
+		def deadline = System.currentTimeMillis() + 30_000L
+		while (!ready.exists() && System.currentTimeMillis() < deadline) {
+			if (!fixture.isAlive()) {
+				def tail = logFile.exists() ? logFile.readLines().takeRight(20).join('\n') : ''
+				throw new GradleException("Seeded loopback fixture exited before ready (exit=${fixture.exitValue()}). Log: ${logFile}\n${tail}")
+			}
+			Thread.sleep(100L)
+		}
+		if (!ready.exists()) {
+			fixture.destroyForcibly()
+			throw new GradleException("Seeded loopback fixture did not become ready on loopback port ${gameApiPort}. Log: ${logFile}")
+		}
+	}
+	finalizedBy tasks.named('stopSeededLoopbackFixture')
+}
+
+tasks.register('stopSeededLoopbackFixture') {
+	doLast {
+		def pidFile = menuFixturePid.get().asFile
+		if (pidFile.exists()) {
+			try {
+				long pid = pidFile.text.trim().toLong()
+				def handle = ProcessHandle.of(pid)
+				if (handle.isPresent()) {
+					handle.get().destroy()
+					try { handle.get().onExit().get(5, java.util.concurrent.TimeUnit.SECONDS) }
+					catch (Exception ignored) { if (handle.get().isAlive()) handle.get().destroyForcibly() }
+				}
+			} catch (Exception ignored) { }
+			pidFile.delete()
+		}
+		menuFixtureReady.get().asFile.delete()
+	}
+}
+
+def stageMenuClientResults = tasks.register('stageMenuClientResults') {
+	group = 'verification'
+	description = 'Copies second-process logs, PNGs and safe metadata without replacing the first client profile.'
+	doLast {
+		def runDir = menuGameTestRunDir.get().asFile
+		def ci = layout.buildDirectory.dir('ci').get().asFile
+		['logs', 'screenshots', 'crash-reports'].each { name ->
+			def source = new File(runDir, name)
+			if (source.exists()) {
+				def target = new File(ci, "${name}/menu-profile")
+				delete(target)
+				target.mkdirs()
+				copy { from source; into target }
+			}
+		}
+		def metadata = new File(ci, 'logs/metadata')
+		metadata.mkdirs()
+		def clientMetadata = layout.buildDirectory.dir('ci/client-metadata').get().asFile
+		['game-checks-menu.json', 'restart-menu-observations.json'].each { fileName ->
+			def sourceFile = new File(clientMetadata, fileName)
+			if (sourceFile.exists()) copy { from sourceFile; into metadata }
+		}
+		new File(metadata, 'session-menu.json').text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
+			minecraftVersion: project.minecraft_version,
+			suite: 'menu',
+			profile: 'modmenu-21.0.3',
+			javaVersion: System.getProperty('java.version'),
+			runDirectory: 'build/run/clientGameTestMenu',
+			api: "http://127.0.0.1:$gameApiPort/speedruns",
+			productionApiAllowed: false,
+			modMenuRuntimeOnlyInThisProfile: true
+		]))
+	}
+}
+
+tasks.register('clientRestartMenuTest') {
+	group = 'verification'
+	description = 'Runs E2E-16 restart and E2E-18 Mod Menu profile in a second isolated real Minecraft process.'
+	dependsOn tasks.named('runClientGameTestMenu')
+	finalizedBy stageMenuClientResults
 }
 
 // configure the maven publication
