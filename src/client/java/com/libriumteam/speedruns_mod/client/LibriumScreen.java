@@ -1,5 +1,6 @@
 package com.libriumteam.speedruns_mod.client;
 
+import com.libriumteam.speedruns_mod.RunStateOwner;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
@@ -51,11 +52,12 @@ public class LibriumScreen extends Screen {
     @Override public void tick(){super.tick();updateAccount();}
     public static void openRun(Screen parent){
         LibriumService s = LibriumService.INSTANCE;
+        RunStateOwner.Snapshot run = s.runSnapshot();
         if (s.busy) return;
-        if (!s.running && !s.connecting && !s.startPending) s.fetch();
+        if (!run.locallyActive() && !s.connecting && !run.startPending()) s.fetch();
         Minecraft.getInstance().gui.setScreen(new RunScreen(parent));
     }
-    public static void connect(Screen parent){LibriumService s=LibriumService.INSTANCE;if(s.runId.isEmpty()||s.address.isEmpty()){s.message="Сначала загрузите задание";return;}s.startFailed=false;s.startPending=false;s.connecting=true;Minecraft mc=Minecraft.getInstance();ServerData data=new ServerData("Librium Speedruns",s.address,ServerData.Type.OTHER);ConnectScreen.startConnecting(parent,mc,ServerAddress.parseString(s.address),data,false,null);}
+    public static void connect(Screen parent){LibriumService s=LibriumService.INSTANCE;RunStateOwner.Snapshot run=s.runSnapshot();if(!run.hasRun()||run.address().isEmpty()){s.message="Сначала загрузите задание";return;}s.startFailed=false;s.connecting=true;Minecraft mc=Minecraft.getInstance();ServerData data=new ServerData("Librium Speedruns",run.address(),ServerData.Type.OTHER);ConnectScreen.startConnecting(parent,mc,ServerAddress.parseString(run.address()),data,false,null);}
     @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float delta){
         super.extractRenderState(g,mx,my,delta);
         g.centeredText(font,title,width/2,Math.max(8,buttonY-42),0xffffffff);
@@ -70,7 +72,8 @@ public class LibriumScreen extends Screen {
         if(s.nickname.isEmpty())drawIcon(g,account,MenuIcons.TRIPWIRE_HOOK);
         else PlayerFaceExtractor.extractRenderState(g,playerSkin.get(),iconX(account),account.getY()+2,16);
         drawIcon(g,taskButton,MenuIcons.BLAZE_POWDER);
-        if(!s.runId.isEmpty())g.centeredText(font,s.address+" • "+s.targetName,width/2,buttonY+122,0xffffdd66);
+        RunStateOwner.Snapshot run=s.runSnapshot();
+        if(run.hasRun())g.centeredText(font,run.address()+" • "+run.targetName(),width/2,buttonY+122,0xffffdd66);
         g.centeredText(font,Component.literal(s.message),width/2,height-16,0xffdddddd);
     }
     private int iconX(Button button){return Math.max(button.getX()+3,button.getX()+button.getWidth()/2-font.width(button.getMessage())/2-20);}

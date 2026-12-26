@@ -8,6 +8,8 @@ import com.libriumteam.speedruns_mod.RealtimeDeduplicator;
 import com.libriumteam.speedruns_mod.RealtimeProtocol;
 import com.libriumteam.speedruns_mod.RealtimeState;
 import com.libriumteam.speedruns_mod.RealtimeUiPolicy;
+import com.libriumteam.speedruns_mod.RunData;
+import com.libriumteam.speedruns_mod.RunStateOwner;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.loader.api.FabricLoader;
@@ -136,7 +138,7 @@ public final class LibriumRealtime {
     public void tick(Minecraft client) {
         if (openKey != null) {
             while (openKey.consumeClick()) {
-                if (!service.runId.isEmpty() && !(client.gui.screen() instanceof RunScreen)) {
+                if (!service.runId().isEmpty() && !(client.gui.screen() instanceof RunScreen)) {
                     unread = false; pendingHudNotice = false;
                     client.gui.setScreen(new RunScreen(client.gui.screen()));
                 }
@@ -301,10 +303,10 @@ public final class LibriumRealtime {
         long serial = syncSerial.incrementAndGet();
         network.submit(() -> {
             try {
-                LibriumService.RunSnapshot snapshot = service.fetchRealtimeSnapshotOrNull();
+                LibriumService.RealtimeFetch fetch = service.fetchRealtimeRun();
                 if (serial != syncSerial.get()) return;
                 lastSyncAt = System.currentTimeMillis();
-                Minecraft.getInstance().execute(() -> { if (serial == syncSerial.get()) applySyncedSnapshot(snapshot); });
+                Minecraft.getInstance().execute(() -> { if (serial == syncSerial.get()) applySyncedFetch(fetch); });
             } catch (LibriumService.RemoteApiException error) {
                 if (serial != syncSerial.get()) return;
                 if (error.sessionExpired()) {
@@ -325,18 +327,23 @@ public final class LibriumRealtime {
         }
     }
 
-    private void applySyncedSnapshot(LibriumService.RunSnapshot snapshot) {
-        service.applyRealtimeSnapshot(snapshot);
+    private void applySyncedFetch(LibriumService.RealtimeFetch fetch) {
+        RunStateOwner.ApplyResult result = service.applyRealtimeFetch(fetch);
+        if (result == RunStateOwner.ApplyResult.STALE_SESSION) return;
+        boolean applied = result == RunStateOwner.ApplyResult.APPLIED || result == RunStateOwner.ApplyResult.CONFIRMED_START || result == RunStateOwner.ApplyResult.UNCHANGED;
         synchronized (connectionLock) { if (!terminal && socket != null) state = RealtimeState.CONNECTED; }
-        if (snapshot == null) return;
+        if (!applied || fetch.empty() || fetch.run() == null) return;
+        RunData run = fetch.run();
         boolean unseen;
         synchronized (seenLock) {
-            unseen = RealtimeDeduplicator.revisionIsNew(lastNotifiedRunId, lastNotifiedRevision, snapshot.runId(), snapshot.revision());
-            if (unseen) { lastNotifiedRunId = snapshot.runId(); lastNotifiedRevision = snapshot.revision(); saveSeenState(); }
+            unseen = RealtimeDeduplicator.revisionIsNew(lastNotifiedRunId, lastNotifiedRevision, run.runId(), run.revision());
+            if (unseen) { lastNotifiedRunId = run.runId(); lastNotifiedRevision = run.revision(); saveSeenState(); }
         }
         if (!unseen) return;
         Minecraft client = Minecraft.getInstance();
-        RealtimeUiPolicy.AssignmentReaction reaction = RealtimeUiPolicy.onAssignment(screenContext(client), service.running || service.startPending || service.resetPending);
+        RunStateOwner.Snapshot snapshot = service.runSnapshot();
+        RealtimeUiPolicy.AssignmentReaction reaction = RealtimeUiPolicy.onAssignment(screenContext(client),
+                snapshot.locallyActive() || snapshot.startPending() || snapshot.resetPending() || snapshot.finishPending());
         switch (reaction) {
             case OPEN_RUN_SCREEN -> { unread = false; pendingHudNotice = false; client.gui.setScreen(new RunScreen(client.gui.screen())); }
             case UPDATE_IN_PLACE -> unread = false;
@@ -347,10 +354,11 @@ public final class LibriumRealtime {
 
     private void refreshBeforeCommand(String commandId, String runId, long commandGeneration) {
         try {
-            LibriumService.RunSnapshot snapshot = service.fetchRealtimeSnapshotOrNull();
+            LibriumService.RealtimeFetch fetch = service.fetchRealtimeRun();
             Minecraft.getInstance().execute(() -> {
                 if (generation != commandGeneration) return;
-                service.applyRealtimeSnapshot(snapshot);
+                RunStateOwner.ApplyResult result = service.applyRealtimeFetch(fetch);
+                if (result == RunStateOwner.ApplyResult.STALE_SESSION) { sendCommandAck(commandId, "rejected", "SYNC_FAILED"); return; }
                 completeOpenCommand(commandId, runId);
             });
         } catch (Exception error) {
@@ -359,7 +367,8 @@ public final class LibriumRealtime {
     }
 
     private void completeOpenCommand(String commandId, String runId) {
-        boolean hasRun = !service.runId.isEmpty() && service.runId.equals(runId) && ("issued".equals(service.runStatus) || "running".equals(service.runStatus));
+        RunStateOwner.Snapshot snapshot = service.runSnapshot();
+        boolean hasRun = snapshot.hasRun() && snapshot.runId().equals(runId) && ("issued".equals(snapshot.status()) || "running".equals(snapshot.status()));
         Minecraft client = Minecraft.getInstance();
         RealtimeUiPolicy.CommandReaction reaction = RealtimeUiPolicy.onOpenCommand(screenContext(client), hasRun);
         if (reaction == RealtimeUiPolicy.CommandReaction.REJECT) { sendCommandAck(commandId, "rejected", "RUN_NOT_CURRENT"); return; }

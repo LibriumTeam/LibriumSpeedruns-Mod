@@ -2,6 +2,7 @@ package com.libriumteam.speedruns_mod.client;
 
 import net.fabricmc.api.ClientModInitializer;
 import com.libriumteam.speedruns_mod.ConnectionTransitionPolicy;
+import com.libriumteam.speedruns_mod.RunStateOwner;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -57,22 +58,24 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
                     });
                 }
             }else if(screen instanceof JoinMultiplayerScreen)Screens.getWidgets(screen).add(Button.builder(Component.literal("Librium Speedruns"),b->LibriumScreen.openRun(screen)).bounds(w/2-100,8,200,20).build());
-            if(screen instanceof DeathScreen && client.level!=null&&!client.level.getLevelData().isHardcore() && (s.running||s.resetPending||!s.resetNotice.isEmpty())){
+            if(screen instanceof DeathScreen && client.level!=null&&!client.level.getLevelData().isHardcore() && (s.runSnapshot().locallyActive()||s.resetPending()||!s.resetNotice.isEmpty())){
                 int firstY=Screens.getWidgets(screen).stream().mapToInt(button->button.getY()).min().orElse(h/4+72);
                 int nextY=Screens.getWidgets(screen).stream().mapToInt(button->button.getY()+button.getHeight()).max().orElse(h/4+120)+4;
                 Button restart=Button.builder(Component.literal("Возродиться и начать заново"),b->{
-                    if(s.running){s.reset("death");}
+                    if(s.runSnapshot().locallyActive()){s.reset("death");}
                     else if(client.player!=null){restartAfterRespawn=true;client.player.respawn();client.gui.setScreen(null);}
                 }).bounds(w/2-100,Math.min(h-24,nextY),200,20).build();
                 restart.active=false;
                 Screens.getWidgets(screen).add(restart);
                 int[] deathScreenTicks={0};
                 ScreenEvents.afterTick(screen).register(ignored->{
-                    restart.setMessage(Component.literal(s.resetPending?"Сбрасываем попытку...":s.running?"Повторить сброс попытки":"Возродиться и начать заново"));
-                    restart.active=++deathScreenTicks[0]>=20&&!s.busy&&!s.resetPending&&!s.runId.isEmpty()&&(s.running||s.runStatus.equals("issued"));
+                    RunStateOwner.Snapshot run=s.runSnapshot();
+                    restart.setMessage(Component.literal(run.resetPending()?"Сбрасываем попытку...":run.locallyActive()?"Повторить сброс попытки":"Возродиться и начать заново"));
+                    restart.active=++deathScreenTicks[0]>=20&&!s.busy&&!run.resetPending()&&run.hasRun()&&(run.locallyActive()||run.status().equals("issued"));
                 });
                 ScreenEvents.afterExtract(screen).register((ignored,graphics,mouseX,mouseY,delta)->{
-                    String notice=s.resetPending?"Сбрасываем попытку...":s.running?(s.resetNotice.isEmpty()?"Попытка будет сброшена":"Не удалось сбросить попытку"):s.runStatus.equals("issued")?"Попытка сброшена. Время обнулено.":s.resetNotice;
+                    RunStateOwner.Snapshot run=s.runSnapshot();
+                    String notice=run.resetPending()?"Сбрасываем попытку...":run.locallyActive()?(s.resetNotice.isEmpty()?"Попытка будет сброшена":"Не удалось сбросить попытку"):run.status().equals("issued")?"Попытка сброшена. Время обнулено.":s.resetNotice;
                     graphics.centeredText(client.font,notice,w/2,Math.max(4,firstY-14),0xffffffff);
                 });
             }
@@ -84,22 +87,24 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
                 s.connecting = false;
                 s.message = "Подключение не завершилось. Можно повторить попытку.";
             }
-            if(s.connecting&&!s.running&&!s.busy&&client.player!=null&&client.level!=null){
+            if(s.connecting&&!s.runSnapshot().locallyActive()&&!s.busy&&client.player!=null&&client.level!=null){
+                RunStateOwner.Snapshot run=s.runSnapshot();
                 var actual=client.getCurrentServer();
-                var expected=net.minecraft.client.multiplayer.resolver.ServerAddress.parseString(s.address);
+                var expected=net.minecraft.client.multiplayer.resolver.ServerAddress.parseString(run.address());
                 var joined=actual==null?null:net.minecraft.client.multiplayer.resolver.ServerAddress.parseString(actual.ip);
                 s.connecting=false;
                 if(joined!=null&&expected.getHost().equalsIgnoreCase(joined.getHost())&&expected.getPort()==joined.getPort()){
-                    s.beginTargetTracking(countTarget(client,s.targetId));s.event("start");
+                    s.beginTargetTracking(countTarget(client,run.targetId()));s.event("start");
                 }else{s.startFailed=true;s.message="Не удалось проверить адрес сервера";}
             }
-            if(restartAfterRespawn&&client.player!=null&&client.level!=null&&client.player.isAlive()&&!(client.gui.screen() instanceof DeathScreen)&&!s.busy&&!s.resetPending){
+            RunStateOwner.Snapshot tickRun=s.runSnapshot();
+            if(restartAfterRespawn&&client.player!=null&&client.level!=null&&client.player.isAlive()&&!(client.gui.screen() instanceof DeathScreen)&&!s.busy&&!tickRun.resetPending()){
                 restartAfterRespawn=false;
-                if(s.runStatus.equals("issued")&&!s.runId.isEmpty()){s.beginTargetTracking(countTarget(client,s.targetId));s.event("start");}
+                if(tickRun.status().equals("issued")&&tickRun.hasRun()){s.beginTargetTracking(countTarget(client,tickRun.targetId()));s.event("start");}
             }
             if(s.startFailed&&client.player==null&&!s.connecting)s.startFailed=false;
-            if(client.player==null&&!s.running&&!s.resetPending&&!s.connecting)s.resetNotice="";
-            if(s.running){
+            if(client.player==null&&!tickRun.locallyActive()&&!tickRun.resetPending()&&!s.connecting)s.resetNotice="";
+            if(tickRun.locallyActive()){
                 if(client.player!=null&&client.player.isDeadOrDying()){if(!deathObserved&&!s.busy){deathObserved=true;s.reset("death");}return;}
                 if(client.player!=null&&!client.player.isDeadOrDying())deathObserved=false;
                 if(client.player==null||client.level==null){
@@ -112,11 +117,11 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
                 connectionPolicy.shouldPause(true,false,false,System.currentTimeMillis());
                 // Inventory observations never wait for the network lock: a target gained while a
                 // heartbeat/start is in flight is latched and its finish is queued by the service.
-                int count=countTarget(client,s.targetId);
+                int count=countTarget(client,tickRun.targetId());
                 var observation=s.observeTarget(count);
                 if(observation.finishRequested()){
                     var connection = client.getConnection();
-                    Component item = TargetItem.name(s.targetId, s.targetName);
+                    Component item = TargetItem.name(tickRun.targetId(), tickRun.targetName());
                     s.finish(seconds -> client.execute(() -> {
                         if(client.player != null && client.getConnection() == connection)
                             showFinish(client, item, seconds);
@@ -128,7 +133,8 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
         });
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT,Identifier.fromNamespaceAndPath("speedruns-mod","run"),(graphics,tickCounter)->{
             LibriumRealtime.INSTANCE.renderHud(graphics,net.minecraft.client.Minecraft.getInstance().font);
-            if(!(s.running||s.startPending||s.startFailed||!s.resetNotice.isEmpty()))return;
+            RunStateOwner.Snapshot run=s.runSnapshot();
+            if(!(run.locallyActive()||run.startPending()||s.startFailed||!s.resetNotice.isEmpty()))return;
             var client=net.minecraft.client.Minecraft.getInstance();if(client.player==null||client.level==null)return;
             if(!s.resetNotice.isEmpty()){
                 int textWidth=Math.max(80,Math.min(260,graphics.guiWidth()-24));
@@ -141,12 +147,12 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
             graphics.fill(6,6,Math.max(190,client.font.width("Librium Speedruns  00:00:00")+20),43,0xb0000000);
             String line;
             if(s.startFailed)line="Не удалось начать забег";
-            else if(s.startPending)line="Подтверждаем запуск...";
+            else if(run.startPending())line="Подтверждаем запуск...";
             else {line="Librium Speedruns  "+com.libriumteam.speedruns_mod.RunTimer.format(s.elapsedNowMilliseconds());}
             graphics.text(client.font,line,10,9,s.startFailed?0xffff7777:0xffffffff,true);
-            var item=TargetItem.resolve(s.targetId);
+            var item=TargetItem.resolve(run.targetId());
             graphics.item(new ItemStack(item==Items.AIR?Items.BARRIER:item),10,23);
-            graphics.text(client.font,client.font.plainSubstrByWidth(s.startFailed?s.message:TargetItem.name(s.targetId,s.targetName).getString(),155),30,27,s.startFailed?0xffffaaaa:0xffffdd66,true);
+            graphics.text(client.font,client.font.plainSubstrByWidth(s.startFailed?s.message:TargetItem.name(run.targetId(),run.targetName()).getString(),155),30,27,s.startFailed?0xffffaaaa:0xffffdd66,true);
         });
     }
 

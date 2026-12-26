@@ -2,6 +2,7 @@ package com.libriumteam.speedruns_mod.integration;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
@@ -302,6 +303,7 @@ public final class LocalLibriumBackend implements AutoCloseable {
 
     private JsonObject runJson(Run run) {
         JsonObject data = new JsonObject(); data.addProperty("runId", run.id); data.addProperty("address", run.address); data.addProperty("targetId", run.targetId); data.addProperty("targetName", run.targetName); data.addProperty("projectName", run.projectName); data.addProperty("minecraftVersion", run.version); data.addProperty("status", run.status); data.addProperty("elapsedMilliseconds", elapsed(run, System.currentTimeMillis())); data.addProperty("revision", run.revision);
+        if (run.status.equals("running") && run.pausedAtMillis >= 0) data.addProperty("pausedAt", Instant.ofEpochMilli(run.pausedAtMillis).toString()); else data.add("pausedAt", JsonNull.INSTANCE);
         if (run.status.equals("finished")) { long seconds = run.finishedElapsedMillis / 1000L; data.addProperty("seconds", seconds); data.addProperty("durationSeconds", seconds); } return data;
     }
     private static long elapsed(Run run, long now) {

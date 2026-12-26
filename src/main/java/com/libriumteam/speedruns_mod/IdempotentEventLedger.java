@@ -49,6 +49,17 @@ public final class IdempotentEventLedger {
         eventAttempts.remove(key);
     }
 
+    /** Resolves only the pending receipt for this exact eventId; a stale reply cannot clear a newer operation. */
+    public synchronized void resolveEvent(EventType type, String runId, String eventId) {
+        require(type, runId);
+        if (eventId == null || eventId.isBlank()) return;
+        Key key = new Key(type, runId);
+        if (eventId.equals(pendingEvents.get(key))) {
+            pendingEvents.remove(key);
+            eventAttempts.remove(key);
+        }
+    }
+
     public synchronized int eventAttempts(EventType type, String runId) {
         return eventAttempts.getOrDefault(new Key(type, runId), 0);
     }

@@ -50,6 +50,26 @@ public final class RunTimer {
         return baseElapsedNanos / 1_000_000L;
     }
 
+    /** Restores an authoritative paused/frozen value without marking the run locally active. */
+    public synchronized long restorePaused(long serverElapsedMillis) {
+        baseElapsedNanos = millisToNanos(serverElapsedMillis);
+        anchorNanos = nanoTime.getAsLong();
+        confirmed = true;
+        running = false;
+        finished = false;
+        return baseElapsedNanos / 1_000_000L;
+    }
+
+    /** Restores the final authoritative value after a confirmed finish. */
+    public synchronized long restoreFinished(long serverElapsedMillis) {
+        baseElapsedNanos = millisToNanos(serverElapsedMillis);
+        anchorNanos = nanoTime.getAsLong();
+        confirmed = true;
+        running = false;
+        finished = true;
+        return baseElapsedNanos / 1_000_000L;
+    }
+
     /** Freezes elapsed time while disconnected or while a finish request is being settled. */
     public synchronized long pause() {
         if (!confirmed || !running) return elapsedMillis();

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -14,10 +15,15 @@ import com.libriumteam.speedruns_mod.LibriumApiClient;
 import com.libriumteam.speedruns_mod.LibriumApiClient.ApiException;
 import com.libriumteam.speedruns_mod.LibriumApiClient.NoActiveRunException;
 import com.libriumteam.speedruns_mod.RunData;
+import com.libriumteam.speedruns_mod.RunStateOwner;
+import com.libriumteam.speedruns_mod.RunTimer;
+import com.libriumteam.speedruns_mod.SpeedrunRun;
+import com.libriumteam.speedruns_mod.TargetItemTracker;
 import java.io.IOException;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -172,6 +178,61 @@ class ApiIntegrationTest {
             assertFalse(calls.isEmpty()); for (var call : calls) { assertEquals("POST", call.method()); assertEquals("Bearer " + f.access.get(), call.headers().get("authorization")); assertEquals("application/json", call.headers().get("content-type")); }
         }
         assertTrue(backend.requests("/mod/runs/" + run.id + "/events").stream().allMatch(r -> com.google.gson.JsonParser.parseString(r.body()).getAsJsonObject().has("eventId")), "every event has an operation id");
+    }
+
+    @Test @Tag("API-RUNS") @DisplayName("API full projection drives production owner through confirmed start pause resume and stale replay")
+    void productionOwnerUsesFullProjectionContract() throws Exception {
+        var run = backend.issueModRun(); Fixture f = new Fixture(); f.pair();
+        AtomicLong nanos = new AtomicLong(1_000_000_000L);
+        RunStateOwner owner = new RunStateOwner(new SpeedrunRun(), new RunTimer(nanos::get), new TargetItemTracker(), new IdempotentEventLedger());
+        long session = 1L;
+        RunData initial = RunData.parse(f.client.get("/mod/runs/current", true));
+        assertEquals(RunStateOwner.ApplyResult.APPLIED, owner.applyFetchSnapshot(owner.context(session), session, initial));
+        assertEquals(RunData.Status.ISSUED, initial.status()); assertNull(initial.pausedAt());
+
+        RunStateOwner.Operation start = owner.beginStart(session);
+        assertNotNull(start);
+        String startEventId = start.eventId();
+        RunData.EventProjection started = RunData.parseEvent(f.event(run.id, startEventId, "start", null));
+        assertEquals("running", started.eventStatus()); assertFalse(started.replayed()); assertEquals(RunData.Status.RUNNING, started.run().status()); assertNull(started.run().pausedAt());
+        assertEquals(RunStateOwner.ApplyResult.CONFIRMED_START, owner.applyEventResponse(start, session, started.run()));
+        owner.resolveEvent(start);
+        assertTrue(owner.snapshot().locallyActive());
+        nanos.addAndGet(1_500_000_000L);
+
+        RunStateOwner.Operation disconnect = owner.beginEvent(session, IdempotentEventLedger.EventType.DISCONNECT);
+        assertNotNull(disconnect);
+        RunData.EventProjection paused = RunData.parseEvent(f.event(run.id, disconnect.eventId(), "disconnect", null));
+        assertEquals("running", paused.eventStatus()); assertEquals(RunData.Status.RUNNING, paused.run().status()); assertTrue(paused.run().paused()); assertNotNull(paused.run().pausedAt());
+        assertEquals(RunStateOwner.ApplyResult.APPLIED, owner.applyEventResponse(disconnect, session, paused.run()));
+        owner.resolveEvent(disconnect);
+        long frozen = owner.snapshot().elapsedMilliseconds();
+        assertTrue(owner.snapshot().serverPaused()); assertFalse(owner.snapshot().locallyActive());
+        nanos.addAndGet(60_000_000_000L);
+        assertEquals(frozen, owner.snapshot().elapsedMilliseconds());
+
+        RunStateOwner.Operation resume = owner.beginStart(session);
+        assertNotNull(resume);
+        RunData.EventProjection resumed = RunData.parseEvent(f.event(run.id, resume.eventId(), "start", null));
+        assertEquals("running", resumed.eventStatus()); assertNull(resumed.run().pausedAt()); assertEquals(RunData.Status.RUNNING, resumed.run().status());
+        assertEquals(RunStateOwner.ApplyResult.CONFIRMED_START, owner.applyEventResponse(resume, session, resumed.run()));
+        owner.resolveEvent(resume);
+        assertTrue(owner.snapshot().locallyActive());
+        nanos.addAndGet(500_000_000L);
+        assertEquals(frozen + 500, owner.snapshot().elapsedMilliseconds());
+
+        RunData.EventProjection replay = RunData.parseEvent(f.event(run.id, startEventId, "start", null));
+        assertTrue(replay.replayed()); assertEquals("running", replay.eventStatus()); assertEquals(resumed.run().revision(), replay.run().revision());
+        assertEquals(RunStateOwner.ApplyResult.STALE_TASK, owner.applyEventResponse(start, session, replay.run()));
+        assertTrue(owner.snapshot().locallyActive());
+
+        RunStateOwner.Operation finish = owner.beginEvent(session, IdempotentEventLedger.EventType.FINISH);
+        assertNotNull(finish);
+        RunData.EventProjection finished = RunData.parseEvent(f.event(run.id, finish.eventId(), "finish", run.targetId));
+        assertEquals("finished", finished.eventStatus()); assertFalse(finished.replayed()); assertEquals(RunData.Status.FINISHED, finished.run().status()); assertNull(finished.run().pausedAt());
+        assertEquals(RunStateOwner.ApplyResult.APPLIED, owner.applyEventResponse(finish, session, finished.run()));
+        owner.resolveEvent(finish);
+        assertEquals("finished", owner.snapshot().status()); assertFalse(owner.snapshot().locallyActive());
     }
 
     @Test @Tag("API-IDEMPOTENCY") @DisplayName("API event replay is idempotent and conflicting payload is rejected")

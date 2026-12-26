@@ -176,7 +176,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
                 api.issueModRun(new LocalLibriumBackend.Scenario("127.0.0.1:25575", "minecraft:diorite_slab", "Плита из диорита", "Test Survival", "26.3"));
                 clickLabel(context, "Ваше задание");
                 context.waitForScreen(RunScreen.class);
-                context.waitFor(client -> "minecraft:diorite_slab".equals(service.targetId) && !service.busy, 400);
+                context.waitFor(client -> "minecraft:diorite_slab".equals(service.targetId()) && !service.busy, 400);
                 context.waitTicks(5);
                 IconPixels pixels = captureIconPixels(context, "challenge-card-diorite-slab");
                 require(pixels.lightNeutral() >= ICON_PIXEL_THRESHOLD, "minecraft:diorite_slab rendered no light near-neutral pixels (barrier/empty/wrong icon): " + pixels);
@@ -184,7 +184,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
             evidence.check("TARGET-ICON-UNKNOWN", "Assignment card keeps the barrier fallback for an unknown item id", () -> {
                 api.issueModRun(new LocalLibriumBackend.Scenario("127.0.0.1:25575", "minecraft:definitely_not_a_real_item", "", "Test Survival", "26.3"));
                 clickLabel(context, "Обновить задание");
-                context.waitFor(client -> "minecraft:definitely_not_a_real_item".equals(service.targetId) && !service.busy, 400);
+                context.waitFor(client -> "minecraft:definitely_not_a_real_item".equals(service.targetId()) && !service.busy, 400);
                 context.waitTicks(5);
                 IconPixels pixels = captureIconPixels(context, "challenge-card-unknown");
                 require(pixels.red() >= ICON_PIXEL_THRESHOLD, "unknown id rendered no red barrier pixels: " + pixels);
@@ -192,7 +192,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
             evidence.check("TARGET-ICON-DIAMOND", "Assignment card renders minecraft:diamond model (control)", () -> {
                 api.issueModRun(LocalLibriumBackend.Scenario.diamond());
                 clickLabel(context, "Обновить задание");
-                context.waitFor(client -> "minecraft:diamond".equals(service.targetId) && !service.busy, 400);
+                context.waitFor(client -> "minecraft:diamond".equals(service.targetId()) && !service.busy, 400);
                 context.waitTicks(5);
                 IconPixels pixels = captureIconPixels(context, "challenge-card-diamond");
                 require(pixels.teal() >= ICON_PIXEL_THRESHOLD, "minecraft:diamond rendered no saturated teal pixels: " + pixels);
@@ -207,9 +207,9 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
             evidence.check("FLOW-05", "Load assignment card with backend server and target", () -> {
                 clickLabel(context, "Ваше задание");
                 context.waitForScreen(RunScreen.class);
-                context.waitFor(client -> issued.id.equals(service.runId) && !service.busy, 400);
-                require(service.address.equals(issued.address), "server address differs from assignment");
-                require(service.targetId.equals(issued.targetId) && service.targetName.equals(issued.targetName), "target differs from assignment");
+                context.waitFor(client -> issued.id.equals(service.runId()) && !service.busy, 400);
+                require(service.address().equals(issued.address), "server address differs from assignment");
+                require(service.targetId().equals(issued.targetId) && service.targetName().equals(issued.targetName), "target differs from assignment");
                 List<String> buttonLabels = context.computeOnClient(client -> labels(client.gui.screen()));
                 require(buttonLabels.contains("Начать и подключиться"), "start/connect action missing: " + buttonLabels);
                 require(buttonLabels.contains("Получить задание"), "get assignment action missing: " + buttonLabels);
@@ -239,7 +239,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
             evidence.check("FLOW-07", "Client joins assigned server and emits one start event", () -> {
                 clickLabel(context, "Начать и подключиться");
                 context.waitFor(client -> client.player != null && client.level != null, 1_200);
-                context.waitFor(client -> service.running && service.runStatus.equals("running"), 600);
+                context.waitFor(client -> service.running() && service.runStatus().equals("running"), 600);
                 context.waitTicks(10);
                 require("running".equals(api.currentRun().status), "backend did not enter running state");
                 assertEqualsCount(1, eventCalls(api, issued.id, "start").size(), "start event count");
@@ -255,24 +255,37 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
                 context.waitFor(client -> service.elapsedNowMilliseconds() >= first + 100, 100);
                 long second = service.elapsedNowMilliseconds();
                 require(second > first, "timer did not advance: " + first + " -> " + second);
-                require(service.running, "run stopped while merely waiting");
+                require(service.running(), "run stopped while merely waiting");
             });
             evidence.check("FLOW-09", "Receiving unrelated item keeps run active", () -> {
                 runningServer.runCommand("give @a minecraft:dirt 1");
                 context.waitFor(client -> itemCount(client, "minecraft:dirt") > 0, 200);
                 context.waitTicks(10);
-                require(service.running && "running".equals(api.currentRun().status), "unrelated item finished or paused the run");
+                require(service.running() && "running".equals(api.currentRun().status), "unrelated item finished or paused the run");
                 assertEqualsCount(0, eventCalls(api, issued.id, "finish").size(), "finish requests after unrelated item");
+            });
+            evidence.check("FLOW-PAUSE-RESUME", "Confirmed pause freezes timer and resume continues it in the real client", () -> {
+                context.runOnClient(client -> service.event("disconnect"));
+                context.waitFor(client -> api.currentRun().pausedAtMillis >= 0 && !service.running() && service.runSnapshot().serverPaused(), 400);
+                long frozen = service.elapsedNowMilliseconds();
+                context.waitTicks(10);
+                require(!service.running(), "paused run still locally active");
+                require(service.elapsedNowMilliseconds() == frozen, "timer moved while paused: " + frozen + " -> " + service.elapsedNowMilliseconds());
+                context.runOnClient(client -> service.event("start"));
+                context.waitFor(client -> service.running() && api.currentRun().pausedAtMillis < 0, 400);
+                long resumedAt = service.elapsedNowMilliseconds();
+                context.waitFor(client -> service.elapsedNowMilliseconds() > resumedAt, 100);
+                require("running".equals(api.currentRun().status), "backend did not resume run");
             });
             evidence.check("FLOW-10", "Receiving target through game state emits one finish and completes", () -> {
                 runningServer.runCommand("give @a minecraft:diamond 1");
                 context.waitFor(client -> itemCount(client, "minecraft:diamond") > 0, 200);
-                context.waitFor(client -> "finished".equals(api.currentRun().status) && !service.running, 600);
+                context.waitFor(client -> "finished".equals(api.currentRun().status) && !service.running(), 600);
                 context.waitTicks(2);
                 context.takeScreenshot("07-challenge-completed");
                 assertEqualsCount(1, eventCalls(api, issued.id, "finish").size(), "finish event count");
-                require(!service.running, "client still considers completed run active");
-                require(service.runId.isEmpty(), "completed assignment should be cleared after terminal finish");
+                require(!service.running(), "client still considers completed run active");
+                require(service.runId().isEmpty(), "completed assignment should be cleared after terminal finish");
             });
             evidence.check("FLOW-11", "Completion notification is shown without duplicate finish", () -> {
                 String title = context.computeOnClient(SpeedrunsClientGameTest::hudTitle);
@@ -283,7 +296,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
                 context.waitTicks(10);
                 assertEqualsCount(1, eventCalls(api, issued.id, "finish").size(), "finish events after waiting");
                 assertEqualsCount(revision, api.currentRun().revision, "run revision after notification");
-                require(!service.running, "completed run still marked running");
+                require(!service.running(), "completed run still marked running");
                 context.takeScreenshot("08-challenge-completed-stable");
             });
             TestDedicatedServerContext activeServer = serverRef.getAndSet(null);

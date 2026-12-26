@@ -1,5 +1,6 @@
 package com.libriumteam.speedruns_mod.client;
 
+import com.libriumteam.speedruns_mod.RunStateOwner;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
@@ -37,10 +38,10 @@ public class RunScreen extends Screen {
     public RunScreen(Screen parent){super(Component.literal("Ваше задание"));this.parent=parent;}
     @Override protected void init(){
         removed=false;top=Math.max(8,Math.min(height/2-116,height-236));
-        connect=addRenderableWidget(Button.builder(Component.literal("Начать и подключиться"),b->{if(s.runStatus.equals("interrupted"))s.reset("cancel");else LibriumScreen.connect(this);}).bounds(width/2-110,top+140,220,20).build());
+        connect=addRenderableWidget(Button.builder(Component.literal("Начать и подключиться"),b->{if(s.runStatus().equals("interrupted"))s.reset("cancel");else LibriumScreen.connect(this);}).bounds(width/2-110,top+140,220,20).build());
         addRenderableWidget(Button.builder(Component.literal("Получить задание"),b->{
             LibriumScreen.openSite(s.site+"/speedruns/start");
-            if (s.hasStoredSession() && s.runId.isEmpty()) {
+            if (s.hasStoredSession() && s.runId().isEmpty()) {
                 nextAssignmentCheck = System.currentTimeMillis() + 5_000;
                 assignmentCheckUntil = nextAssignmentCheck + 90_000;
             }
@@ -50,20 +51,21 @@ public class RunScreen extends Screen {
         addRenderableWidget(Button.builder(Component.translatable("gui.back"),b->onClose()).bounds(width/2-110,top+212,220,20).build());
         updateButtons();
     }
-    private void updateButtons(){connect.active=!s.busy&&!s.runId.isEmpty()&&!s.address.isEmpty();connect.setMessage(Component.literal(s.runStatus.equals("interrupted")?"Подготовить новую попытку":s.runStatus.equals("running")?"Продолжить и подключиться":"Начать и подключиться"));retry.active=!s.busy;reset.active=!s.busy&&!s.runId.isEmpty()&&s.runStatus.equals("running");}
+    private void updateButtons(){RunStateOwner.Snapshot run=s.runSnapshot();connect.active=!s.busy&&run.hasRun()&&!run.address().isEmpty();connect.setMessage(Component.literal(run.status().equals("interrupted")?"Подготовить новую попытку":run.status().equals("running")?"Продолжить и подключиться":"Начать и подключиться"));retry.active=!s.busy;reset.active=!s.busy&&run.hasRun()&&run.status().equals("running");}
     @Override public void tick(){
         super.tick();updateButtons();pinger.tick();
         long now = System.currentTimeMillis();
-        if (!s.runId.isEmpty() || !s.hasStoredSession()) assignmentCheckUntil = 0;
+        RunStateOwner.Snapshot run=s.runSnapshot();
+        if (!run.hasRun() || !s.hasStoredSession()) assignmentCheckUntil = 0;
         if (now < assignmentCheckUntil && now >= nextAssignmentCheck && !s.busy) {
             nextAssignmentCheck = now + 5_000;
             s.fetch();
         }
-        String nextServerKey=s.runId+"|"+s.address+"|"+s.targetId;
+        String nextServerKey=run.runId()+"|"+run.address()+"|"+run.targetId();
         if(!nextServerKey.equals(serverKey)){clearServer();serverKey=nextServerKey;}
-        if(server==null&&!s.busy&&!s.runId.isEmpty()){
-            ServerData data=new ServerData(s.projectName,s.address,ServerData.Type.OTHER);data.setState(ServerData.State.PINGING);server=data;pingStarted=System.currentTimeMillis();
-            icon=FaviconTexture.forServer(minecraft.getTextureManager(),s.address);
+        if(server==null&&!s.busy&&run.hasRun()){
+            ServerData data=new ServerData(run.projectName(),run.address(),ServerData.Type.OTHER);data.setState(ServerData.State.PINGING);server=data;pingStarted=System.currentTimeMillis();
+            icon=FaviconTexture.forServer(minecraft.getTextureManager(),run.address());
             CompletableFuture.runAsync(()->{
                 Thread thread=Thread.currentThread();
                 ClassLoader previous=thread.getContextClassLoader();
@@ -92,8 +94,9 @@ public class RunScreen extends Screen {
             int color = state == com.libriumteam.speedruns_mod.RealtimeState.RECONNECTING || state == com.libriumteam.speedruns_mod.RealtimeState.MANUAL_SYNC ? 0xffffdd66 : 0xffff9999;
             g.centeredText(font,realtime.stateMessage(),width/2,top+12,color);
         }
-        if(s.busy&&s.runId.isEmpty()){g.centeredText(font,"Проверяем задание...",width/2,top+55,0xffdddddd);return;}
-        if(s.runId.isEmpty()){var lines=font.split(Component.literal(s.message),Math.min(width-20,260));for(int i=0;i<lines.size();i++)g.centeredText(font,lines.get(i),width/2,top+50+i*10,0xffdddddd);return;}
+        RunStateOwner.Snapshot run=s.runSnapshot();
+        if(s.busy&&!run.hasRun()){g.centeredText(font,"Проверяем задание...",width/2,top+55,0xffdddddd);return;}
+        if(!run.hasRun()){var lines=font.split(Component.literal(s.message),Math.min(width-20,260));for(int i=0;i<lines.size();i++)g.centeredText(font,lines.get(i),width/2,top+50+i*10,0xffdddddd);return;}
         int left=width/2-110,right=left+220;
         g.fill(left,top+18,right,top+70,0xaa171717);
         Identifier image=icon!=null&&lastIcon!=null?icon.textureLocation():Identifier.withDefaultNamespace("textures/misc/unknown_server.png");
@@ -101,7 +104,7 @@ public class RunScreen extends Screen {
         // Match the vanilla server-list entry: name, formatted MOTD, online and ping.
         int statusWidth=server!=null&&server.status!=null?font.width(server.status):0;
         if(server!=null&&server.state()==ServerData.State.INCOMPATIBLE&&server.version!=null)statusWidth=font.width(server.version);
-        String serverName=font.plainSubstrByWidth(s.projectName,Math.max(25,160-statusWidth));
+        String serverName=font.plainSubstrByWidth(run.projectName(),Math.max(25,160-statusWidth));
         g.text(font,serverName,left+40,top+22,0xffffffff);
         String signal="pinging_1";
         if(server!=null){
@@ -130,11 +133,11 @@ public class RunScreen extends Screen {
             g.setTooltipForNextFrame(Component.literal(tooltip),mx,my);
         }
         g.centeredText(font,"Цель: получить предмет",width/2,top+78,0xffdddddd);
-        var item=TargetItem.resolve(s.targetId);
+        var item=TargetItem.resolve(run.targetId());
         drawTarget(g, item, width/2-8, top+92);
-        g.centeredText(font,TargetItem.name(s.targetId,s.targetName),width/2,top+111,0xffffdd66);
-        long seconds=s.elapsedMilliseconds/1000;
-        String version=item==Items.AIR?"Предмет отсутствует в этой версии Minecraft":s.runStatus.equals("running")?String.format("Пауза %02d:%02d:%02d • смерть/отмена — сброс",seconds/3600,seconds/60%60,seconds%60):"Смерть или отмена сбрасывают попытку";
+        g.centeredText(font,TargetItem.name(run.targetId(),run.targetName()),width/2,top+111,0xffffdd66);
+        long seconds=run.elapsedMilliseconds()/1000;
+        String version=item==Items.AIR?"Предмет отсутствует в этой версии Minecraft":run.status().equals("running")?String.format("Пауза %02d:%02d:%02d • смерть/отмена — сброс",seconds/3600,seconds/60%60,seconds%60):"Смерть или отмена сбрасывают попытку";
         g.centeredText(font,version,width/2,top+124,0xffaaaaaa);
     }
     private void drawTarget(GuiGraphicsExtractor graphics, net.minecraft.world.item.Item item, int x, int y) {

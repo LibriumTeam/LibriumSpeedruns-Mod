@@ -2,13 +2,13 @@ package com.libriumteam.speedruns_mod.client;
 
 import com.libriumteam.speedruns_mod.LibriumConfig;
 import com.libriumteam.speedruns_mod.LibriumConfigStore;
-import com.libriumteam.speedruns_mod.IdempotentEventLedger;
 import com.libriumteam.speedruns_mod.LibriumAuthManager;
 import com.libriumteam.speedruns_mod.LibriumApiClient;
 import com.libriumteam.speedruns_mod.JdkHttpTransport;
-import com.libriumteam.speedruns_mod.RunTimer;
-import com.libriumteam.speedruns_mod.TargetItemTracker;
+import com.libriumteam.speedruns_mod.IdempotentEventLedger;
 import com.libriumteam.speedruns_mod.RunData;
+import com.libriumteam.speedruns_mod.RunStateOwner;
+import com.libriumteam.speedruns_mod.TargetItemTracker;
 import com.google.gson.*;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
@@ -16,8 +16,8 @@ import java.net.URI;
 import java.net.http.*;
 import java.nio.file.*;
 import java.time.Duration;
-import java.util.UUID;
-import java.util.concurrent.*;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.LongConsumer;
 
 /** All network and credential operations are serialized away from the render thread. */
@@ -28,26 +28,23 @@ public final class LibriumService {
     private final LibriumApiClient apiClient;
     private final Path file = FabricLoader.getInstance().getConfigDir().resolve("librium-speedruns.json");
     private final LibriumConfigStore configStore = new LibriumConfigStore(file);
-    private final IdempotentEventLedger eventLedger = new IdempotentEventLedger();
+    // Single owner of run Assignment/status/pending/paused plus RunTimer, TargetItemTracker and event/reset IDs.
+    private final RunStateOwner runs = new RunStateOwner();
     // Injected by the composition root; automated client runs replace only this OS side effect.
     private volatile UriBrowser verificationBrowser = com.mojang.blaze3d.Blaze3D::openUri;
-    private final RunTimer runTimer = new RunTimer();
-    private final TargetItemTracker targetTracker = new TargetItemTracker();
     private volatile boolean finishQueued;
+    private volatile RunStateOwner.Operation queuedFinishOperation;
     private volatile LongConsumer queuedFinishCallback;
     private String tokenApi="";
-    private String resetRunId="", resetRequestId="", resetReason="";
     // Single owner of authorization state: challenge, generation/ticket, poll deadlines/backoff, access/refresh expiry.
     private final LibriumAuthManager auth = new LibriumAuthManager();
     // Serializes token rotations so a refresh never races itself across worker and realtime threads.
     private final Object refreshLock = new Object();
     // Serializes session token snapshots/persistence with invalidation so a stale save cannot resurrect a cleared session.
     private final Object sessionLock = new Object();
-    public volatile String site=LibriumConfig.DEFAULT_SITE, api=LibriumConfig.DEFAULT_API, nickname="", message="", runId="", address="", targetId="", targetName="", version="", projectName="", runStatus="", resetNotice="";
-    public volatile boolean busy, connecting, running, startPending, startFailed, resetPending;
-    public volatile long elapsedMilliseconds, revision;
-    public volatile long startNanos, stoppedNanos;
-    public volatile int initialTargetCount;
+    public volatile String site=LibriumConfig.DEFAULT_SITE, api=LibriumConfig.DEFAULT_API, nickname="", message="", resetNotice="";
+    // UI-only connection/operation flags remain in the client service; run state lives in RunStateOwner.
+    public volatile boolean busy, connecting, startFailed;
     private LibriumService() {
         apiClient = new LibriumApiClient(() -> api, auth::accessToken, new JdkHttpTransport(), Duration.ofSeconds(15));
         load(); if (hasStoredSession()) restoreAccount();
@@ -163,6 +160,10 @@ public final class LibriumService {
     static final class StaleAuthorizationException extends Exception {
         StaleAuthorizationException(){super("stale authorization");}
     }
+    /** Result belongs to an older run/transition context and is intentionally ignored. */
+    static final class StaleRunResultException extends Exception {
+        StaleRunResultException(){super("stale run result");}
+    }
     static final class NoActiveRunException extends Exception {
         NoActiveRunException(){super("Нет задания. Зайдите на сайт и получите его.");}
     }
@@ -172,9 +173,8 @@ public final class LibriumService {
         worker.submit(()->{
             try { task.run(); }
             catch(Exception e) {
-                if (e instanceof StaleAuthorizationException) { /* ignore stale authorization result */ }
+                if (e instanceof StaleAuthorizationException || e instanceof StaleRunResultException || e instanceof FinishRetryQueuedException) { /* handled or stale result */ }
                 else {
-                    if (running) stoppedNanos=0;
                     if (e instanceof RemoteApiException error && error.sessionExpired() && hasStoredSession()) {
                         LibriumRealtime.INSTANCE.onLoggedOut();
                         clearLocalSession("Привязка больше не действует. Привяжите аккаунт заново.");
@@ -184,10 +184,15 @@ public final class LibriumService {
                 }
             } finally {
                 busy=false;
-                if(finishQueued && running && !runId.isEmpty()){
-                    finishQueued=false;LongConsumer callback=queuedFinishCallback;queuedFinishCallback=null;
-                    event("finish",callback);
-                }else if(!running||runId.isEmpty()){finishQueued=false;queuedFinishCallback=null;}
+                RunStateOwner.Snapshot snapshot = runs.snapshot();
+                if (finishQueued && queuedFinishOperation != null && snapshot.hasRun() && snapshot.finishPending()) {
+                    RunStateOwner.Operation operation = queuedFinishOperation;
+                    LongConsumer callback = queuedFinishCallback;
+                    queuedFinishOperation=null; queuedFinishCallback=null; finishQueued=false;
+                    if (operationContextCurrent(operation)) sendEventOperation(operation, callback);
+                } else if (!snapshot.finishPending() || !snapshot.hasRun()) {
+                    finishQueued=false; queuedFinishOperation=null; queuedFinishCallback=null;
+                }
             }
         });
     }
@@ -257,8 +262,9 @@ public final class LibriumService {
     }
     public void pollNow() {
         if (busy) return;
+        LibriumAuthManager.State before = auth.state();
         LibriumAuthManager.PollTicket ticket = auth.beginPoll(true);
-        if (ticket == null) { handlePollNull(); return; }
+        if (ticket == null) { handlePollNull(before); return; }
         doPoll(ticket);
     }
     public void cancelLogin() {
@@ -267,12 +273,14 @@ public final class LibriumService {
     }
     public void poll() {
         if (busy) return;
+        LibriumAuthManager.State before = auth.state();
         LibriumAuthManager.PollTicket ticket = auth.beginPoll(false);
-        if (ticket == null) { handlePollNull(); return; }
+        if (ticket == null) { handlePollNull(before); return; }
         doPoll(ticket);
     }
-    private void handlePollNull() {
-        if (auth.state() == LibriumAuthManager.State.EXPIRED) {
+    private void handlePollNull(LibriumAuthManager.State before) {
+        // Announce local expiry once on the transition; never overwrite an already-EXPIRED UI line every tick.
+        if (before != LibriumAuthManager.State.EXPIRED && auth.state() == LibriumAuthManager.State.EXPIRED) {
             message="Код истёк. Запросите новый.";
         }
     }
@@ -331,33 +339,113 @@ public final class LibriumService {
             case APPROVED -> { /* handled by doPoll */ }
         }
     }
-    public void logout(){submit(()->{post("/mod/auth/logout",null,true);LibriumRealtime.INSTANCE.onLoggedOut();synchronized(sessionLock){auth.logout();nickname="";runId="";targetTracker.reset();runTimer.reset();persistSessionLocked();message="Вы вышли";}});}
-    public record RunSnapshot(String runId,String address,String targetId,String targetName,String projectName,String version,String status,long elapsedMilliseconds,long revision){}
+    public void logout(){submit(()->{post("/mod/auth/logout",null,true);LibriumRealtime.INSTANCE.onLoggedOut();synchronized(sessionLock){auth.logout();nickname="";runs.clearAll();finishQueued=false;queuedFinishOperation=null;queuedFinishCallback=null;persistSessionLocked();message="Вы вышли";}});}
     public record RealtimeCredentials(String url,String accessToken,long expiresAt){}
-    private RunSnapshot parseRun(JsonObject o){
-        RunData run=RunData.parse(o);
-        return new RunSnapshot(run.runId(),run.address(),run.targetId(),run.targetName(),run.projectName(),run.version(),run.status().wire(),run.elapsedMilliseconds(),run.revision());
+    public record RealtimeFetch(RunStateOwner.Context context, boolean empty, RunData run){}
+    public RunStateOwner.Snapshot runSnapshot(){ return runs.snapshot(); }
+    public String runId(){ return runs.snapshot().runId(); }
+    public String address(){ return runs.snapshot().address(); }
+    public String targetId(){ return runs.snapshot().targetId(); }
+    public String targetName(){ return runs.snapshot().targetName(); }
+    public String projectName(){ return runs.snapshot().projectName(); }
+    public String version(){ return runs.snapshot().version(); }
+    public String runStatus(){ return runs.snapshot().status(); }
+    public long revision(){ return runs.snapshot().revision(); }
+    public boolean running(){ return runs.snapshot().locallyActive(); }
+    public boolean startPending(){ return runs.snapshot().startPending(); }
+    public boolean resetPending(){ return runs.snapshot().resetPending(); }
+    public boolean finishPending(){ return runs.snapshot().finishPending(); }
+    private RunStateOwner.Context captureContext() {
+        synchronized (sessionLock) { return runs.context(auth.generation()); }
     }
-    private void applySnapshot(RunSnapshot snapshot){
-        runId=snapshot.runId();address=snapshot.address();targetId=snapshot.targetId();targetName=snapshot.targetName();projectName=snapshot.projectName();version=snapshot.version();runStatus=snapshot.status();elapsedMilliseconds=snapshot.elapsedMilliseconds();revision=snapshot.revision();
+    private boolean contextCurrent(RunStateOwner.Context context) {
+        synchronized (sessionLock) {
+            return context != null && auth.isCurrent(context.sessionGeneration()) && runs.isCurrent(context);
+        }
     }
-    private void clearRun(){runId="";address="";targetId="";targetName="";projectName="";version="";runStatus="";elapsedMilliseconds=0;revision=0;running=false;connecting=false;startPending=false;startFailed=false;stoppedNanos=0;finishQueued=false;queuedFinishCallback=null;targetTracker.reset();runTimer.reset();}
-    private void readRun(JsonObject o){applySnapshot(parseRun(o));}
+    private boolean operationContextCurrent(RunStateOwner.Operation operation) {
+        return operation != null && contextCurrent(operation.context());
+    }
+    private boolean resetOperationCurrent(RunStateOwner.ResetOperation operation) {
+        synchronized (sessionLock) {
+            return operation != null && auth.isCurrent(operation.context().sessionGeneration()) && runs.isCurrentReset(operation);
+        }
+    }
+    private RunStateOwner.ApplyResult applyFetchResult(RunStateOwner.Context context, RunData data) {
+        synchronized (sessionLock) {
+            if (!auth.isCurrent(context.sessionGeneration())) return RunStateOwner.ApplyResult.STALE_SESSION;
+            return runs.applyFetchSnapshot(context, auth.generation(), data);
+        }
+    }
+    private RunStateOwner.ApplyResult applyEmptyResult(RunStateOwner.Context context) {
+        synchronized (sessionLock) {
+            if (!auth.isCurrent(context.sessionGeneration())) return RunStateOwner.ApplyResult.STALE_SESSION;
+            RunStateOwner.ApplyResult result = runs.applyEmptySnapshot(context, auth.generation());
+            if (result == RunStateOwner.ApplyResult.CLEARED) { finishQueued=false; queuedFinishOperation=null; queuedFinishCallback=null; }
+            return result;
+        }
+    }
+    private RunStateOwner.EventSettlement applyEventSettlement(RunStateOwner.Operation operation, RunData data) {
+        synchronized (sessionLock) {
+            if (!auth.isCurrent(operation.context().sessionGeneration())) {
+                RunStateOwner.Snapshot snapshot = runs.snapshot();
+                return new RunStateOwner.EventSettlement(RunStateOwner.ApplyResult.STALE_SESSION, snapshot, snapshot, false, false, "");
+            }
+            return runs.applyEventResponseAndSettle(operation, auth.generation(), data);
+        }
+    }
+    private RunStateOwner.ApplyResult applyResetResult(RunStateOwner.ResetOperation operation, RunData data) {
+        synchronized (sessionLock) {
+            if (!auth.isCurrent(operation.context().sessionGeneration())) return RunStateOwner.ApplyResult.STALE_SESSION;
+            return runs.applyResetResponse(operation, auth.generation(), data);
+        }
+    }
+    private boolean failResetOperation(RunStateOwner.ResetOperation operation) {
+        synchronized (sessionLock) {
+            if (!auth.isCurrent(operation.context().sessionGeneration())) return false;
+            return runs.failReset(operation, auth.generation());
+        }
+    }
+    private boolean failEventOperation(RunStateOwner.Operation operation, boolean keepFinishPending, boolean uncertain) {
+        synchronized (sessionLock) {
+            if (!auth.isCurrent(operation.context().sessionGeneration())) return false;
+            return runs.failEvent(operation, auth.generation(), keepFinishPending, uncertain);
+        }
+    }
+    private static boolean isApplied(RunStateOwner.ApplyResult result) {
+        return result == RunStateOwner.ApplyResult.APPLIED || result == RunStateOwner.ApplyResult.CONFIRMED_START || result == RunStateOwner.ApplyResult.UNCHANGED;
+    }
     public void fetch(){
         if(busy){message="Дождитесь завершения запроса";return;}
         if(!hasStoredSession()){message="Сначала привяжите аккаунт";return;}
         message="Проверяем задание...";
-        submit(()->{try{applySnapshot(parseRun(request("GET","/mod/runs/current",null,true)));message=runStatus.equals("interrupted")?"Предыдущая попытка прервана. Начните её заново.":runStatus.equals("running")?"Забег можно продолжить": "Задание загружено";}catch(NoActiveRunException noRun){clearRun();message=noRun.getMessage();}});
+        RunStateOwner.Context context = captureContext();
+        submit(()->{try{
+            RunData data=RunData.parse(request("GET","/mod/runs/current",null,true));
+            RunStateOwner.ApplyResult result=applyFetchResult(context,data);
+            if(result==RunStateOwner.ApplyResult.STALE_SESSION) throw new StaleAuthorizationException();
+            if(!isApplied(result)) throw new StaleRunResultException();
+            RunStateOwner.Snapshot snapshot=runs.snapshot();
+            message=snapshot.status().equals("interrupted")?"Предыдущая попытка прервана. Начните её заново.":snapshot.status().equals("running")?"Забег можно продолжить": "Задание загружено";
+        }catch(NoActiveRunException noRun){
+            RunStateOwner.ApplyResult result=applyEmptyResult(context);
+            if(result==RunStateOwner.ApplyResult.STALE_SESSION) throw new StaleAuthorizationException();
+            if(result!=RunStateOwner.ApplyResult.CLEARED && result!=RunStateOwner.ApplyResult.UNCHANGED) throw new StaleRunResultException();
+            message=noRun.getMessage();
+        }catch(Exception e){
+            if(e instanceof StaleAuthorizationException || e instanceof StaleRunResultException) throw e;
+            if(!contextCurrent(context)) throw new StaleRunResultException();
+            throw e;
+        }});
     }
     public void beginTargetTracking(int initialInventoryCount){
-        initialTargetCount=initialInventoryCount;
-        targetTracker.arm(runId,targetId,initialInventoryCount);
+        runs.armTargetTracking(initialInventoryCount);
     }
     /** Inventory observations are accepted even while another network operation is in flight. */
     public TargetItemTracker.Observation observeTarget(int targetInventoryCount){
-        return targetTracker.observe(targetId,targetInventoryCount);
+        return runs.observeTarget(targetInventoryCount);
     }
-    public long elapsedNowMilliseconds(){return runTimer.elapsedMillis();}
+    public long elapsedNowMilliseconds(){return runs.elapsedMillis();}
     public boolean hasStoredSession(){return auth.hasStoredSession();}
     public RealtimeCredentials realtimeCredentials() throws Exception { return realtimeCredentials(false); }
     public RealtimeCredentials realtimeCredentials(boolean forceRefresh) throws Exception {
@@ -369,13 +457,22 @@ public final class LibriumService {
         String path=base.getRawPath();if(path==null)path="";while(path.endsWith("/"))path=path.substring(0,path.length()-1);
         return new RealtimeCredentials(scheme+"://"+base.getRawAuthority()+path+"/realtime",access,auth.accessExpiresAtMillis());
     }
-    public RunSnapshot fetchRealtimeSnapshotOrNull() throws Exception {
-        try{return parseRun(request("GET","/mod/runs/current",null,true));}catch(NoActiveRunException noRun){return null;}
+    public RealtimeFetch fetchRealtimeRun() throws Exception {
+        RunStateOwner.Context context=captureContext();
+        try{return new RealtimeFetch(context,false,RunData.parse(request("GET","/mod/runs/current",null,true)));}
+        catch(NoActiveRunException noRun){return new RealtimeFetch(context,true,null);}
     }
-    public void applyRealtimeSnapshot(RunSnapshot snapshot){if(snapshot==null)clearRun();else applySnapshot(snapshot);}
+    public RunStateOwner.ApplyResult applyRealtimeFetch(RealtimeFetch fetch){
+        synchronized(sessionLock){
+            if(!auth.isCurrent(fetch.context().sessionGeneration())) return RunStateOwner.ApplyResult.STALE_SESSION;
+            RunStateOwner.ApplyResult result=fetch.empty()?runs.applyEmptySnapshot(fetch.context(),auth.generation()):runs.applyRealtimeSnapshot(fetch.context(),auth.generation(),fetch.run());
+            if(result==RunStateOwner.ApplyResult.CLEARED){finishQueued=false;queuedFinishOperation=null;queuedFinishCallback=null;}
+            return result;
+        }
+    }
     public void clearLocalSession(String notice){
         synchronized(sessionLock){
-            auth.logout();nickname="";clearRun();tokenApi="";
+            auth.logout();nickname="";runs.clearAll();finishQueued=false;queuedFinishOperation=null;queuedFinishCallback=null;tokenApi="";
             try{persistSessionLocked();}catch(Exception ignored){}
             message=notice;
         }
@@ -387,65 +484,158 @@ public final class LibriumService {
     }
 
     private void event(String type, java.util.function.LongConsumer onFinished){
-        long sentAt=System.nanoTime();
-        if(type.equals("finish")){
-            runTimer.finish();stoppedNanos=sentAt;
-            if(busy){finishQueued=true;queuedFinishCallback=onFinished;message="Связь занята. Подтверждаем завершение...";return;}
-        }
-        if(busy)return;
-        String id=runId,target=targetId;
         IdempotentEventLedger.EventType ledgerType=switch(type){
             case "start" -> IdempotentEventLedger.EventType.START;
             case "finish" -> IdempotentEventLedger.EventType.FINISH;
             case "disconnect" -> IdempotentEventLedger.EventType.DISCONNECT;
             default -> IdempotentEventLedger.EventType.HEARTBEAT;
         };
-        String eventId=eventLedger.eventId(ledgerType,id);
-        if(type.equals("start")){runTimer.beginPending();startNanos=sentAt;stoppedNanos=0;startPending=true;startFailed=false;resetNotice="";message="Подтверждаем запуск забега...";}
+        if (ledgerType == IdempotentEventLedger.EventType.START || ledgerType == IdempotentEventLedger.EventType.DISCONNECT || ledgerType == IdempotentEventLedger.EventType.HEARTBEAT) {
+            if (busy) return;
+            RunStateOwner.Operation operation;
+            synchronized (sessionLock) { operation = runs.beginEvent(auth.generation(), ledgerType); }
+            if (operation == null) return;
+            if (ledgerType == IdempotentEventLedger.EventType.START) {
+                startFailed=false; resetNotice=""; message="Подтверждаем запуск забега...";
+            }
+            sendEventOperation(operation, onFinished);
+            return;
+        }
+        // A confirmed target may arrive while another request owns the worker; freeze/queue the finish.
+        RunStateOwner.Operation operation;
+        synchronized (sessionLock) { operation = runs.beginEvent(auth.generation(), ledgerType); }
+        if (operation == null) return;
+        if (busy) {
+            finishQueued=true; queuedFinishOperation=operation; queuedFinishCallback=onFinished;
+            message="Связь занята. Подтверждаем завершение...";
+            return;
+        }
+        sendEventOperation(operation, onFinished);
+    }
+
+    private void sendEventOperation(RunStateOwner.Operation operation, LongConsumer onFinished) {
         submit(()->{
             try {
-                JsonObject b=new JsonObject();b.addProperty("eventId",eventId);b.addProperty("type",type);if(type.equals("finish"))b.addProperty("targetId",target);
+                String type=switch(operation.type()) {
+                    case START -> "start";
+                    case FINISH -> "finish";
+                    case DISCONNECT -> "disconnect";
+                    case HEARTBEAT -> "heartbeat";
+                };
+                JsonObject b=new JsonObject();b.addProperty("eventId",operation.eventId());b.addProperty("type",type);
+                if(operation.type()==IdempotentEventLedger.EventType.FINISH)b.addProperty("targetId",operation.targetId());
                 JsonObject result=null;java.io.IOException lastIo=null;
                 for(int attempt=0;attempt<2;attempt++){
-                    eventLedger.beginEventAttempt(ledgerType,id);
-                    try{result=post("/mod/runs/"+id+"/events",b,true);lastIo=null;break;}
-                    catch(java.io.IOException io){lastIo=io;if(!type.equals("start")&&!type.equals("finish"))throw io;if(attempt==0)Thread.sleep(500);}
+                    if(!operationContextCurrent(operation)) throw new StaleRunResultException();
+                    runs.beginEventAttempt(operation);
+                    try{result=post("/mod/runs/"+operation.runId()+"/events",b,true);lastIo=null;break;}
+                    catch(java.io.IOException io){lastIo=io;if(operation.type()!=IdempotentEventLedger.EventType.START&&operation.type()!=IdempotentEventLedger.EventType.FINISH)throw io;if(attempt==0)Thread.sleep(500);}
                 }
                 if(result==null)throw lastIo;
-                eventLedger.resolveEvent(ledgerType,id);
-                String status=str(result,"status","");
-                if(type.equals("start")){startPending=false;if(status.equals("running")){running=true;runStatus="running";long elapsed=result.has("elapsedMilliseconds")&&!result.get("elapsedMilliseconds").isJsonNull()?result.get("elapsedMilliseconds").getAsLong():0;elapsedMilliseconds=runTimer.confirmStart(elapsed);startNanos=System.nanoTime()-elapsed*1_000_000L;message="Забег начался";}else{startFailed=true;message="Забег не запущен: "+status;}}
-                if(type.equals("disconnect")&&status.equals("running")){runTimer.pause();running=false;runStatus="running";message="Забег на паузе. Вернитесь на сервер, чтобы продолжить.";}
-                else if(!status.equals("running")){running=false;connecting=false;if(!type.equals("start"))runId="";}
-                if(!type.equals("start")&&!type.equals("disconnect"))message="Статус: "+status;
-                if(onFinished != null && status.equals("finished")){
-                    long seconds = result.has("seconds") && !result.get("seconds").isJsonNull()
-                            ? result.get("seconds").getAsLong() : runTimer.elapsedMillis()/1000L;
-                    onFinished.accept(seconds);
-                }
+                runs.resolveEvent(operation);
+                RunData.EventProjection response=RunData.parseEvent(result);
+                RunStateOwner.EventSettlement settlement=applyEventSettlement(operation,response.run());
+                if(settlement.result()==RunStateOwner.ApplyResult.STALE_SESSION) throw new StaleAuthorizationException();
+                if(!settlement.accepted()) throw new StaleRunResultException();
+                handleEventSettled(operation, result, response, settlement, onFinished);
             }catch(Exception e){
-                if(e instanceof RemoteApiException)eventLedger.resolveEvent(ledgerType,id);
-                if(type.equals("start")){startPending=false;startFailed=true;}else if(e instanceof RemoteApiException remote && (remote.code.equals("INVALID_RUN_TRANSITION")||remote.code.equals("RUN_NOT_FOUND")||remote.code.equals("RUN_PAUSED"))){running=false;resetNotice="Забег изменён или на паузе. Проверьте задание в меню.";}else if(type.equals("finish")&&e instanceof java.io.IOException&&eventLedger.eventAttempts(ledgerType,id)<4){finishQueued=true;queuedFinishCallback=onFinished;message="Связь потеряна. Повторяем подтверждение финиша…";}throw e;
+                if(e instanceof StaleAuthorizationException || e instanceof StaleRunResultException) throw e;
+                boolean definitive=e instanceof RemoteApiException;
+                boolean uncertain=e instanceof java.io.IOException;
+                if(definitive)runs.resolveEvent(operation);
+                if(operation.type()==IdempotentEventLedger.EventType.START){
+                    boolean current=failEventOperation(operation,false,uncertain);
+                    if(!current) throw new StaleRunResultException();
+                    startFailed=true;
+                    throw e;
+                }
+                if(operation.type()==IdempotentEventLedger.EventType.FINISH){
+                    int attempts=runs.eventAttempts(operation);
+                    if(uncertain&&attempts<4){
+                        boolean current=failEventOperation(operation,true,true);
+                        if(!current) throw new StaleRunResultException();
+                        finishQueued=true;queuedFinishOperation=operation;queuedFinishCallback=onFinished;
+                        message="Связь потеряна. Повторяем подтверждение финиша…";
+                        throw new FinishRetryQueuedException();
+                    }
+                    boolean current=failEventOperation(operation,false,uncertain);
+                    if(!current) throw new StaleRunResultException();
+                    if(definitive&&e instanceof RemoteApiException remote&&(remote.code.equals("INVALID_RUN_TRANSITION")||remote.code.equals("RUN_NOT_FOUND")||remote.code.equals("RUN_PAUSED")))resetNotice="Забег изменён или на паузе. Проверьте задание в меню.";
+                    throw e;
+                }
+                boolean current=failEventOperation(operation,false,uncertain);
+                if(!current) throw new StaleRunResultException();
+                if(definitive&&e instanceof RemoteApiException remote&&(remote.code.equals("INVALID_RUN_TRANSITION")||remote.code.equals("RUN_NOT_FOUND")||remote.code.equals("RUN_PAUSED")))resetNotice="Забег изменён или на паузе. Проверьте задание в меню.";
+                throw e;
             }
         });
     }
-    public void reset(String reason){
-        if(busy||runId.isEmpty())return;
-        String previous=runId;
-        if(!previous.equals(resetRunId)||!reason.equals(resetReason)){
-            resetRunId=previous;resetReason=reason;resetRequestId=UUID.randomUUID().toString();
+
+    private static final class FinishRetryQueuedException extends Exception {
+        FinishRetryQueuedException(){super("finish retry queued");}
+    }
+
+    private void handleEventSettled(RunStateOwner.Operation operation, JsonObject raw, RunData.EventProjection response,
+                                    RunStateOwner.EventSettlement settlement, LongConsumer onFinished) {
+        RunStateOwner.Snapshot applied=settlement.applied();
+        if(operation.type()==IdempotentEventLedger.EventType.START){
+            if(settlement.result()==RunStateOwner.ApplyResult.CONFIRMED_START || (applied.locallyActive()&&applied.status().equals("running"))){
+                startFailed=false;message="Забег начался";
+            }else{
+                startFailed=true;message="Забег не запущен: "+applied.status();
+            }
+            return;
         }
-        String requestId=resetRequestId;
-        resetPending=true;resetNotice=reason.equals("death")?"Вы погибли. Сбрасываем попытку...":"Сбрасываем попытку...";
+        if(operation.type()==IdempotentEventLedger.EventType.FINISH){
+            long seconds=raw.has("seconds")&&!raw.get("seconds").isJsonNull()?raw.get("seconds").getAsLong():applied.elapsedMilliseconds()/1000L;
+            if(settlement.finishCompleted()&&operation.runId().equals(settlement.runId())&&operation.runId().equals(response.run().runId())){
+                finishQueued=false;queuedFinishOperation=null;queuedFinishCallback=null;
+                if(onFinished!=null)onFinished.accept(seconds);
+            }else{
+                message="Статус: "+applied.status();
+            }
+            return;
+        }
+        if(operation.type()==IdempotentEventLedger.EventType.DISCONNECT){
+            if(applied.status().equals("running")&&applied.serverPaused()){
+                message="Забег на паузе. Вернитесь на сервер, чтобы продолжить.";
+            }
+            return;
+        }
+        if(operation.type()==IdempotentEventLedger.EventType.HEARTBEAT){
+            message="Статус: "+applied.status();
+        }
+    }
+    public void reset(String reason){
+        if(busy||runs.snapshot().runId().isEmpty())return;
+        RunStateOwner.ResetOperation operation;
+        synchronized(sessionLock){operation=runs.beginReset(auth.generation(),reason);}
+        if(operation==null)return;
+        resetNotice=reason.equals("death")?"Вы погибли. Сбрасываем попытку...":"Сбрасываем попытку...";
         submit(()->{try{
-            JsonObject b=new JsonObject();b.addProperty("requestId",requestId);b.addProperty("reason",reason);
+            if(!resetOperationCurrent(operation))throw new StaleRunResultException();
+            JsonObject b=new JsonObject();b.addProperty("requestId",operation.requestId());b.addProperty("reason",reason);
             JsonObject result;
-            try{result=post("/mod/runs/"+previous+"/reset",b,true);}catch(java.io.IOException first){Thread.sleep(500);result=post("/mod/runs/"+previous+"/reset",b,true);}
-            readRun(result);resetRunId="";resetRequestId="";resetReason="";running=false;connecting=false;startPending=false;startFailed=false;stoppedNanos=0;finishQueued=false;queuedFinishCallback=null;targetTracker.reset();runTimer.reset();
+            try{runs.beginResetAttempt(operation);result=post("/mod/runs/"+operation.runId()+"/reset",b,true);}
+            catch(java.io.IOException first){Thread.sleep(500);if(!resetOperationCurrent(operation))throw new StaleRunResultException();runs.beginResetAttempt(operation);result=post("/mod/runs/"+operation.runId()+"/reset",b,true);}
+            RunData data=RunData.parse(result);
+            RunStateOwner.ApplyResult applied=applyResetResult(operation,data);
+            if(applied==RunStateOwner.ApplyResult.STALE_SESSION)throw new StaleAuthorizationException();
+            if(applied!=RunStateOwner.ApplyResult.APPLIED){
+                boolean wasCurrent=failResetOperation(operation);
+                if(wasCurrent){resetNotice="Не удалось сбросить попытку. Откройте меню задания.";message=resetNotice;}
+                throw new StaleRunResultException();
+            }
+            finishQueued=false;queuedFinishOperation=null;queuedFinishCallback=null;
             resetNotice=reason.equals("death")?"Вы погибли: попытка сброшена. Начните задание заново.":"Попытка отменена. Задание можно начать заново.";
             message=resetNotice;
-        }catch(Exception e){resetNotice="Не удалось сбросить попытку. Откройте меню задания.";throw e;}finally{resetPending=false;}});
+        }catch(Exception e){
+            if(e instanceof StaleAuthorizationException||e instanceof StaleRunResultException)throw e;
+            boolean current=failResetOperation(operation);
+            if(!current)throw new StaleRunResultException();
+            resetNotice="Не удалось сбросить попытку. Откройте меню задания.";
+            throw e;
+        }});
     }
 
 }
-

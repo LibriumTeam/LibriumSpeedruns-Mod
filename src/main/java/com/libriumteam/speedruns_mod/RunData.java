@@ -6,7 +6,7 @@ import java.util.Set;
 
 /** Validated immutable run projection shared by REST sync and realtime recovery. */
 public record RunData(String runId, String address, String targetId, String targetName, String projectName, String version,
-                      Status status, long elapsedMilliseconds, long revision) {
+                      Status status, long elapsedMilliseconds, long revision, String pausedAt) {
     public enum Status {
         ISSUED("issued"), RUNNING("running"), FINISHED("finished"), INTERRUPTED("interrupted");
         private final String wire;
@@ -18,7 +18,21 @@ public record RunData(String runId, String address, String targetId, String targ
         }
     }
 
+    public record EventProjection(RunData run, String eventStatus, boolean replayed) {}
+
     private static final Set<String> KNOWN_STATUSES = Set.of("issued", "running", "finished", "interrupted");
+
+    public RunData(String runId, String address, String targetId, String targetName, String projectName, String version,
+                   Status status, long elapsedMilliseconds, long revision) {
+        this(runId, address, targetId, targetName, projectName, version, status, elapsedMilliseconds, revision, null);
+    }
+
+    public boolean paused() { return pausedAt != null; }
+
+    public SpeedrunRun.Assignment toAssignment() {
+        return new SpeedrunRun.Assignment(runId, address, targetId, targetName, projectName, version,
+                SpeedrunRun.Status.valueOf(status.name()), elapsedMilliseconds, revision, pausedAt);
+    }
 
     /**
      * @throws IllegalArgumentException when required fields are missing/blank or values are malformed
@@ -36,7 +50,16 @@ public record RunData(String runId, String address, String targetId, String targ
         String version = text(object, "minecraftVersion", "");
         long elapsed = nonNegativeLong(object, "elapsedMilliseconds", 0);
         long revision = nonNegativeLong(object, "revision", 0);
-        return new RunData(id, server, target, targetName, project, version, Status.fromWire(status), elapsed, revision);
+        String pausedAt = nullableText(object, "pausedAt");
+        return new RunData(id, server, target, targetName, project, version, Status.fromWire(status), elapsed, revision, pausedAt);
+    }
+
+    /** Parses an idempotent event response: full run projection plus eventStatus/replayed metadata. */
+    public static EventProjection parseEvent(JsonObject object) {
+        RunData run = parse(object);
+        String eventStatus = text(object, "eventStatus", "");
+        boolean replayed = bool(object, "replayed", false);
+        return new EventProjection(run, eventStatus, replayed);
     }
 
     private static String requiredText(JsonObject object, String key) {
@@ -52,6 +75,21 @@ public record RunData(String runId, String address, String targetId, String targ
         if (element == null || element.isJsonNull()) return fallback;
         if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) throw new IllegalArgumentException("Некорректное текстовое поле задания: " + key);
         return element.getAsString();
+    }
+
+    private static String nullableText(JsonObject object, String key) {
+        JsonElement element = object.get(key);
+        if (element == null || element.isJsonNull()) return null;
+        if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) throw new IllegalArgumentException("Некорректное текстовое поле задания: " + key);
+        String value = element.getAsString();
+        return value.isBlank() ? null : value;
+    }
+
+    private static boolean bool(JsonObject object, String key, boolean fallback) {
+        JsonElement element = object.get(key);
+        if (element == null || element.isJsonNull()) return fallback;
+        if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isBoolean()) throw new IllegalArgumentException("Некорректное булево поле задания: " + key);
+        return element.getAsBoolean();
     }
 
     private static long nonNegativeLong(JsonObject object, String key, long fallback) {
