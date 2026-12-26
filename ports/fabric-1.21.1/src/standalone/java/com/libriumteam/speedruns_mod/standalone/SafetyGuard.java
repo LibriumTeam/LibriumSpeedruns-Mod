@@ -1,7 +1,7 @@
 package com.libriumteam.speedruns_mod.standalone;
 
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import com.libriumteam.speedruns_mod.JsonCompat;
 import com.libriumteam.speedruns_mod.client.LibriumService;
 import java.io.IOException;
 import java.io.InputStream;
@@ -9,6 +9,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.util.Locale;
 import java.util.Properties;
@@ -54,7 +55,7 @@ final class SafetyGuard {
     }
 
     private static void verifySharedRunDirectory(boolean menu) throws Exception {
-        Path expected = Path.of(requiredProperty("speedruns.test.expectedGameDir")).toAbsolutePath().normalize();
+        Path expected = Paths.get(requiredProperty("speedruns.test.expectedGameDir")).toAbsolutePath().normalize();
         Path actual = FabricPaths.gameDir();
         if (!samePath(expected, actual)) {
             throw new AssertionError("Actual game directory differs from the isolated run directory: " + actual);
@@ -67,11 +68,11 @@ final class SafetyGuard {
         String expectedApi = expectedApi();
         JsonObject root;
         try {
-            root = JsonParser.parseString(Files.readString(config, StandardCharsets.UTF_8)).getAsJsonObject();
+            root = JsonCompat.parse(Files.readString(config, StandardCharsets.UTF_8)).getAsJsonObject();
         } catch (RuntimeException malformed) {
             throw new AssertionError("Isolated config is not valid JSON (values are not logged)");
         }
-        Set<String> keys = root.keySet();
+        Set<String> keys = JsonCompat.keys(root);
         Set<String> expectedKeys = menu ? Set.of("site", "api", "refreshToken", "tokenApi") : Set.of("site", "api", "refreshToken");
         if (!keys.equals(expectedKeys)) throw new AssertionError("Unexpected isolated config keys: " + keys);
         if (!expectedSite.equals(string(root, "site")) || !expectedApi.equals(string(root, "api"))) {
@@ -106,7 +107,7 @@ final class SafetyGuard {
                 || !"false".equals(properties.getProperty("online-mode"))) {
             throw new AssertionError("Dedicated server is not configured for isolated loopback");
         }
-        Path serverJar = Path.of(requiredProperty("speedruns.test.serverJar")).toAbsolutePath().normalize();
+        Path serverJar = Paths.get(requiredProperty("speedruns.test.serverJar")).toAbsolutePath().normalize();
         long expectedSize = expectedServerSize();
         String expectedSha1 = expectedServerSha1();
         if (!Files.isRegularFile(serverJar) || Files.size(serverJar) != expectedSize) {

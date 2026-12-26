@@ -1,0 +1,194 @@
+import java.security.MessageDigest
+
+plugins {
+	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+	id 'maven-publish'
+	id 'jacoco'
+}
+
+apply from: file('../fabric-native-common.gradle')
+apply from: file('../fabric-native-standalone.gradle')
+
+// Port-only directed integration tests (Java 8 WebSocket transport timeout/idle checks).
+sourceSets.integrationTest.java.srcDir 'src/integrationTest/java'
+
+// Loom 1.17 itself runs on the CI Java 21 daemon, while the game client, native UI suite,
+// dedicated server and test fixtures run explicitly on Java 8 (the Minecraft 1.16.5 runtime).
+def java8Launcher = javaToolchains.launcherFor {
+	languageVersion = JavaLanguageVersion.of(8)
+}
+if (!java8Launcher.isPresent()) {
+	throw new GradleException("Java 8 toolchain is required for Minecraft 1.16.5; set JAVA_HOME_8_X64")
+}
+def java8Executable = java8Launcher.get().executablePath.asFile.absolutePath
+ext['speedruns.runtimeJavaExecutable'] = java8Executable
+ext['speedruns.runtimeJavaMajor'] = 8
+
+tasks.withType(Test).configureEach {
+	javaLauncher.set(java8Launcher)
+}
+tasks.withType(JavaExec).configureEach {
+	javaLauncher.set(java8Launcher)
+}
+tasks.matching { it.name == 'runClientStandalone' || it.name == 'runClientStandaloneMenu' }.configureEach {
+	doFirst {
+		logger.lifecycle("Native ${project.minecraft_version} client runtime Java executable: ${java8Executable} (Java 8)")
+	}
+}
+
+// The JDK WebSocket adapter is Java 11+ only; this legacy port uses NvWebSocketTransport.
+sourceSets.main.java.exclude '**/JdkWebSocketTransport.java'
+sourceSets.integrationTest.java.srcDir 'src/integrationTest/java'
+
+configurations {
+	javaDowngrader
+	legacyWebSocket
+}
+
+dependencies {
+	implementation 'com.neovisionaries:nv-websocket-client:2.14'
+	legacyWebSocket('com.neovisionaries:nv-websocket-client:2.14') { transitive = false }
+	// Logging API used by the shared test-only standalone driver; never in the release JAR.
+	standaloneCompileOnly 'org.slf4j:slf4j-api:1.7.25'
+	standaloneRuntimeOnly 'org.slf4j:slf4j-api:1.7.25'
+	standaloneRuntimeOnly 'org.apache.logging.log4j:log4j-slf4j-impl:2.8.1'
+	standalonemenuCompileOnly 'org.slf4j:slf4j-api:1.7.25'
+	standalonemenuRuntimeOnly 'org.slf4j:slf4j-api:1.7.25'
+	standalonemenuRuntimeOnly 'org.apache.logging.log4j:log4j-slf4j-impl:2.8.1'
+	javaDowngrader(group: 'xyz.wagyourtail.jvmdowngrader', name: 'jvmdowngrader', version: '2.0.1', classifier: 'all') {
+		transitive = false
+	}
+}
+
+def expectedDowngraderSha256 = '60a5bd57846fb4be1756fb93e6f63b3d9a63c2759a63e763c44553b086326107'
+def expectedWebSocketSha256 = 'eed0fb6f5ef5db17d087039f1e829cfe827363b2863265258a96f0ed323313b7'
+
+def sha256 = { File file ->
+	MessageDigest.getInstance('SHA-256').digest(file.bytes).collect { String.format('%02x', it) }.join()
+}
+
+tasks.register('verifyLegacyBuildDependencies') {
+	group = 'verification'
+	description = 'Verifies fixed checksums of the build-time downgrader and the packaged Java 8 WebSocket client.'
+	doLast {
+		def downgrader = configurations.javaDowngrader.singleFile
+		if (sha256(downgrader) != expectedDowngraderSha256) {
+			throw new GradleException("JvmDowngrader 2.0.1-all SHA-256 mismatch: ${downgrader}")
+		}
+		def webSocket = configurations.legacyWebSocket.singleFile
+		if (sha256(webSocket) != expectedWebSocketSha256) {
+			throw new GradleException("nv-websocket-client 2.14 SHA-256 mismatch: ${webSocket}")
+		}
+	}
+}
+
+def downgradeClassDirectory = { String sourceSetName, File classesDir, FileCollection classpath ->
+	if (!classesDir.isDirectory()) return
+	def classFiles = fileTree(classesDir) { include '**/*.class' }.files
+	if (classFiles.isEmpty()) return
+	def workDir = layout.buildDirectory.dir("tmp/jvmdowngrader/${sourceSetName}").get().asFile
+	if (workDir.exists() && !workDir.deleteDir()) throw new GradleException("Could not clear downgrader work dir: ${workDir}")
+	workDir.mkdirs()
+	def inputJar = new File(workDir, 'input.jar')
+	def downgradedJar = new File(workDir, 'downgraded.jar')
+	def shadedJar = new File(workDir, 'shaded.jar')
+
+	new java.util.zip.ZipOutputStream(new FileOutputStream(inputJar)).withCloseable { zip ->
+		classesDir.eachFileRecurse { File file ->
+			if (!file.isFile() || !file.name.endsWith('.class')) return
+			def relative = classesDir.toPath().relativize(file.toPath()).toString().replace(File.separatorChar, '/' as char)
+			zip.putNextEntry(new java.util.zip.ZipEntry(relative))
+			zip.write(file.bytes)
+			zip.closeEntry()
+		}
+	}
+
+	def javaHome = new File(System.getProperty('java.home'))
+	def javaExe = new File(javaHome, "bin/java${System.getProperty('os.name').toLowerCase(Locale.ROOT).contains('windows') ? '.exe' : ''}")
+	if (!javaExe.isFile()) javaExe = new File(javaHome, 'bin/java')
+	if (!javaExe.isFile()) throw new GradleException("Java executable for JvmDowngrader is missing: ${javaExe}")
+	def downgraderJar = configurations.javaDowngrader.singleFile
+	def runDowngrader = { List<String> args ->
+		def argsFile = new File(workDir, 'args.txt')
+		def quote = { String value -> '"' + value.replace('\\', '/').replace('"', '\\"') + '"' }
+		argsFile.setText(args.collect { quote(it) }.join('\n') + '\n', 'UTF-8')
+		def process = new ProcessBuilder(javaExe.absolutePath, '@' + argsFile.absolutePath)
+				.directory(workDir)
+				.redirectErrorStream(true)
+				.start()
+		def output = process.inputStream.getText('UTF-8')
+		def exit = process.waitFor()
+		if (exit != 0) {
+			throw new GradleException("JvmDowngrader failed for ${sourceSetName} (exit ${exit}):\n${output}")
+		}
+	}
+
+	def classpathValue = classpath.files.collect { it.absolutePath }.join(File.pathSeparator)
+	def shadePrefix = sourceSetName == 'main'
+			? 'com/libriumteam/speedruns_mod/j8'
+			: "com/libriumteam/speedruns_mod/j8/${sourceSetName}"
+	runDowngrader(['-cp', downgraderJar.absolutePath, 'xyz.wagyourtail.jvmdg.cli.Main',
+				   'downgrade', '--target', inputJar.absolutePath, downgradedJar.absolutePath,
+				   '--classpath', classpathValue])
+	runDowngrader(['-cp', downgraderJar.absolutePath, 'xyz.wagyourtail.jvmdg.cli.Main',
+				   'shade', '--prefix', shadePrefix,
+				   '--target', downgradedJar.absolutePath, shadedJar.absolutePath])
+
+	// Keep only the final Java 8 classes (including shaded JDK API backport helpers) in the classes dir.
+	classesDir.eachFileRecurse { File file -> if (file.isFile() && file.name.endsWith('.class')) file.delete() }
+	new java.util.zip.ZipFile(shadedJar).withCloseable { zip ->
+		zip.entries().each { entry ->
+			if (entry.isDirectory() || !entry.name.endsWith('.class') || entry.name.startsWith('META-INF/')) return
+			def target = new File(classesDir, entry.name)
+			target.parentFile.mkdirs()
+			zip.getInputStream(entry).withCloseable { input -> target.bytes = input.bytes }
+		}
+	}
+
+	def tooNew = []
+	fileTree(classesDir) { include '**/*.class' }.files.each { File file ->
+		def input = new DataInputStream(new FileInputStream(file))
+		try {
+			input.skipBytes(6)
+			int major = input.readUnsignedShort()
+			if (major > 52) tooNew << "${file.name}:${major}"
+		} finally {
+			input.close()
+		}
+	}
+	if (!tooNew.isEmpty()) {
+		throw new GradleException("JvmDowngrader left classes above Java 8 (${sourceSetName}): ${tooNew.take(10)}")
+	}
+}
+
+tasks.named('compileJava', JavaCompile).configure {
+	options.incremental = false
+	dependsOn tasks.named('verifyLegacyBuildDependencies')
+	doLast { downgradeClassDirectory('main', destinationDirectory.get().asFile, sourceSets.main.compileClasspath) }
+}
+tasks.named('compileTestJava', JavaCompile).configure {
+	options.incremental = false
+	dependsOn tasks.named('verifyLegacyBuildDependencies')
+	doLast { downgradeClassDirectory('test', destinationDirectory.get().asFile, sourceSets.test.compileClasspath) }
+}
+tasks.named('compileIntegrationTestJava', JavaCompile).configure {
+	options.incremental = false
+	dependsOn tasks.named('verifyLegacyBuildDependencies')
+	doLast { downgradeClassDirectory('integrationTest', destinationDirectory.get().asFile, sourceSets.integrationTest.compileClasspath) }
+}
+tasks.named('compileStandaloneJava', JavaCompile).configure {
+	options.incremental = false
+	dependsOn tasks.named('verifyLegacyBuildDependencies')
+	doLast { downgradeClassDirectory('standalone', destinationDirectory.get().asFile, sourceSets.standalone.compileClasspath) }
+}
+
+jar {
+	def webSocketJar = configurations.legacyWebSocket
+	from({ webSocketJar.collect { zipTree(it) } }) {
+		include 'com/neovisionaries/**'
+		exclude 'META-INF/**'
+	}
+	from('src/license') {
+		into 'META-INF'
+	}
+}

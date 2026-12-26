@@ -2,16 +2,18 @@ package com.libriumteam.speedruns_mod.client;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import com.libriumteam.speedruns_mod.JsonCompat;
 import com.libriumteam.speedruns_mod.RealtimeBackoff;
 import com.libriumteam.speedruns_mod.RealtimeDeduplicator;
 import com.libriumteam.speedruns_mod.RealtimeProtocol;
 import com.libriumteam.speedruns_mod.RealtimeState;
 import com.libriumteam.speedruns_mod.RealtimeUiPolicy;
+import com.libriumteam.speedruns_mod.RealtimeWebSocketTransport;
 import com.libriumteam.speedruns_mod.RunData;
 import com.libriumteam.speedruns_mod.RunStateOwner;
 import com.libriumteam.speedruns_mod.client.compat.ClientCompat;
 import com.libriumteam.speedruns_mod.client.compat.CompatText;
+import com.libriumteam.speedruns_mod.client.compat.RealtimeTransportCompat;
 import com.libriumteam.speedruns_mod.client.compat.UiGraphics;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
@@ -21,14 +23,9 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.WebSocket;
-import java.net.http.WebSocketHandshakeException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -44,7 +41,7 @@ public final class LibriumRealtime {
     private static final long HUD_DURATION_MILLIS = 8_000L;
 
     private final LibriumService service = LibriumService.INSTANCE;
-    private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(10)).build();
+    private final RealtimeWebSocketTransport transport = RealtimeTransportCompat.create();
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "librium-realtime-timer"));
     private final ExecutorService network = Executors.newFixedThreadPool(2, r -> daemon(r, "librium-realtime-net"));
     private final RealtimeDeduplicator deduplicator = new RealtimeDeduplicator(256);
@@ -55,7 +52,7 @@ public final class LibriumRealtime {
 
     private volatile RealtimeState state = RealtimeState.DISCONNECTED;
     private volatile String detail = "";
-    private volatile WebSocket socket;
+    private volatile RealtimeWebSocketTransport.Socket socket;
     private volatile long lastSyncAt;
     private volatile boolean manualStop, terminal;
     private volatile boolean unread, pendingHudNotice;
@@ -105,7 +102,7 @@ public final class LibriumRealtime {
     public void onLoggedOut() {
         synchronized (connectionLock) {
             manualStop = true; terminal = false; generation++; syncSerial.incrementAndGet(); cancelReconnectLocked();
-            WebSocket current = socket; socket = null; if (current != null) current.abort();
+            RealtimeWebSocketTransport.Socket current = socket; socket = null; if (current != null) current.abort();
             state = RealtimeState.DISCONNECTED; detail = "Вы вышли из аккаунта"; unread = false; pendingHudNotice = false; hudUntil = 0;
         }
     }
@@ -208,20 +205,20 @@ public final class LibriumRealtime {
             return;
         }
         synchronized (connectionLock) { if (myGeneration != generation || manualStop || terminal) return; }
-        SocketListener listener = new SocketListener(myGeneration);
-        CompletableFuture<WebSocket> future = http.newWebSocketBuilder()
-                .connectTimeout(Duration.ofSeconds(10))
-                .header("Authorization", "Bearer " + credentials.accessToken())
-                .buildAsync(URI.create(credentials.url()), listener);
-        future.whenComplete((webSocket, error) -> { if (error != null) connectionFailed(myGeneration, error, forceRefresh); });
+        SocketListener listener = new SocketListener(myGeneration, forceRefresh);
+        try {
+            transport.connect(URI.create(credentials.url()), credentials.accessToken(), 10_000, listener);
+        } catch (RuntimeException error) {
+            connectionFailed(myGeneration, error, forceRefresh);
+        }
     }
 
     private void connectionFailed(long myGeneration, Throwable error, boolean alreadyRefreshed) {
         synchronized (connectionLock) { if (myGeneration != generation || manualStop || terminal) return; }
         Throwable cause = error;
-        while (cause != null && !(cause instanceof WebSocketHandshakeException) && cause.getCause() != null) cause = cause.getCause();
-        if (cause instanceof WebSocketHandshakeException handshake) {
-            int status = handshake.getResponse().statusCode();
+        while (cause != null && !(cause instanceof RealtimeWebSocketTransport.HandshakeException) && cause.getCause() != null) cause = cause.getCause();
+        if (cause instanceof RealtimeWebSocketTransport.HandshakeException handshake) {
+            int status = handshake.statusCode();
             if (status == 401 && !alreadyRefreshed) { scheduleReconnect(0L, true); return; }
             if (status == 401) { terminate(RealtimeState.AUTH_EXPIRED, RealtimeState.AUTH_EXPIRED.message(), true); return; }
             RealtimeState fallback = RealtimeState.handshakeFallback(status);
@@ -251,7 +248,7 @@ public final class LibriumRealtime {
     private void terminate(RealtimeState next, String message, boolean clearSession) {
         synchronized (connectionLock) {
             terminal = true; generation++; syncSerial.incrementAndGet(); cancelReconnectLocked();
-            WebSocket current = socket; socket = null; if (current != null) current.abort();
+            RealtimeWebSocketTransport.Socket current = socket; socket = null; if (current != null) current.abort();
             state = next; detail = message;
         }
         if (clearSession) service.clearLocalSession(message);
@@ -264,9 +261,9 @@ public final class LibriumRealtime {
     }
 
     private void sendJson(String payload) {
-        WebSocket current = socket;
-        if (current == null || current.isOutputClosed()) return;
-        synchronized (current) { current.sendText(payload, true); }
+        RealtimeWebSocketTransport.Socket current = socket;
+        if (current == null || !current.isOutputOpen()) return;
+        synchronized (current) { current.sendText(payload); }
     }
 
     private void sendCommandAck(String commandId, String status, String code) {
@@ -413,7 +410,7 @@ public final class LibriumRealtime {
     private void loadSeenState() {
         try {
             if (!Files.exists(stateFile)) return;
-            JsonObject root = JsonParser.parseString(Files.readString(stateFile, StandardCharsets.UTF_8)).getAsJsonObject();
+            JsonObject root = JsonCompat.parse(Files.readString(stateFile, StandardCharsets.UTF_8)).getAsJsonObject();
             lastNotifiedRunId = string(root, "lastNotifiedRunId");
             lastNotifiedRevision = root.has("lastNotifiedRevision") ? root.get("lastNotifiedRevision").getAsLong() : -1;
         } catch (Exception ignored) { lastNotifiedRunId = ""; lastNotifiedRevision = -1; }
@@ -432,19 +429,23 @@ public final class LibriumRealtime {
         return value != null && value.isJsonPrimitive() ? value.getAsString() : "";
     }
 
-    private final class SocketListener implements WebSocket.Listener {
+    private final class SocketListener implements RealtimeWebSocketTransport.Listener {
         private final long socketGeneration;
-        private final StringBuilder fragments = new StringBuilder();
+        private final boolean alreadyRefreshed;
         private boolean helloSent;
+        private boolean opened;
 
-        private SocketListener(long socketGeneration) { this.socketGeneration = socketGeneration; }
+        private SocketListener(long socketGeneration, boolean alreadyRefreshed) {
+            this.socketGeneration = socketGeneration;
+            this.alreadyRefreshed = alreadyRefreshed;
+        }
 
-        @Override public void onOpen(WebSocket webSocket) {
+        @Override public void onOpen(RealtimeWebSocketTransport.Socket webSocket) {
             synchronized (connectionLock) {
                 if (socketGeneration != generation || manualStop || terminal) { webSocket.abort(); return; }
                 socket = webSocket;
+                opened = true;
             }
-            webSocket.request(1);
             if (!helloSent) {
                 helloSent = true;
                 String minecraftVersion = modVersion("minecraft");
@@ -455,30 +456,30 @@ public final class LibriumRealtime {
             }
         }
 
-        @Override public java.util.concurrent.CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
-            fragments.append(data);
-            if (last) {
-                String raw = fragments.toString(); fragments.setLength(0);
-                RealtimeProtocol.ServerEvent event = RealtimeProtocol.parseServer(raw);
-                if (event != null && socketGeneration == generation) handleEvent(event);
-            }
-            webSocket.request(1);
-            return null;
+        @Override public void onText(String raw) {
+            RealtimeProtocol.ServerEvent event = RealtimeProtocol.parseServer(raw);
+            if (event != null && socketGeneration == generation) handleEvent(event);
         }
 
-        @Override public java.util.concurrent.CompletionStage<?> onBinary(WebSocket webSocket, java.nio.ByteBuffer data, boolean last) {
+        @Override public void onBinary(RealtimeWebSocketTransport.Socket webSocket) {
             webSocket.sendClose(1003, "text only");
-            return null;
         }
 
-        @Override public java.util.concurrent.CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) {
+        @Override public void onClose(int statusCode, String reason) {
             handleSocketClosed(socketGeneration, statusCode, reason);
-            return null;
         }
 
-        @Override public void onError(WebSocket webSocket, Throwable error) {
-            synchronized (connectionLock) { if (socketGeneration == generation && socket == webSocket) socket = null; }
-            handleSocketClosed(socketGeneration, 1006, "transport error");
+        @Override public void onError(Throwable error) {
+            boolean wasOpen;
+            synchronized (connectionLock) {
+                wasOpen = opened;
+                if (socketGeneration == generation && socket != null) socket = null;
+            }
+            if (!wasOpen) {
+                connectionFailed(socketGeneration, error, alreadyRefreshed);
+            } else {
+                handleSocketClosed(socketGeneration, 1006, "transport error");
+            }
         }
     }
 

@@ -16,6 +16,8 @@ if (!rootModVersion) {
 }
 version = rootModVersion
 group = rootProperties.getProperty('group', 'com.libriumteam.speedruns_mod')
+def mergedSourceSet = project.findProperty('merged_source_set')?.toString()?.equalsIgnoreCase('true') ?: false
+def compileJavaVersion = (project.findProperty('compile_java_version') ?: project.findProperty('java_version') ?: '21').toString().toInteger()
 
 repositories {
 	mavenCentral()
@@ -26,7 +28,8 @@ repositories {
 }
 
 loom {
-	splitEnvironmentSourceSets()
+	// Minecraft 1.16.5 uses a merged client/server jar and supports a single combined source set.
+	if (!mergedSourceSet) splitEnvironmentSourceSets()
 
 	runs {
 		client {
@@ -37,7 +40,7 @@ loom {
 	mods {
 		"speedruns-mod" {
 			sourceSet sourceSets.main
-			sourceSet sourceSets.client
+			if (!mergedSourceSet && sourceSets.findByName('client') != null) sourceSet sourceSets.client
 		}
 	}
 }
@@ -54,7 +57,9 @@ dependencies {
 	implementation "org.ow2.asm:asm-util:9.10.1"
 	implementation "net.fabricmc:sponge-mixin:0.17.5+mixin.0.8.7"
 	implementation "io.github.llamalad7:mixinextras-fabric:0.5.5"
-	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+	modImplementation("net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}") {
+		exclude group: 'net.fabricmc', module: 'fabric-loader'
+	}
 	modCompileOnly("com.terraformersmc:modmenu:${project.modmenu_version}") { transitive = false }
 
 	testImplementation platform('org.junit:junit-bom:5.13.4')
@@ -72,12 +77,19 @@ test {
 // Only thin version-specific client API adapters differ; ports never copy backend contract logic.
 sourceSets {
 	main {
-		java.srcDirs = ['../../src/main/java']
-		resources.srcDirs = ['../../src/main/resources']
+		if (mergedSourceSet) {
+			java.srcDirs = ['../../src/main/java', '../../src/client/java', "../../src/compat/${project.minecraft_version}/java"]
+			resources.srcDirs = ['../../src/main/resources', '../../src/client/resources']
+		} else {
+			java.srcDirs = ['../../src/main/java']
+			resources.srcDirs = ['../../src/main/resources']
+		}
 	}
-	client {
-		java.srcDirs = ['../../src/client/java', "../../src/compat/${project.minecraft_version}/java"]
-		resources.srcDirs = ['../../src/client/resources']
+	if (!mergedSourceSet) {
+		client {
+			java.srcDirs = ['../../src/client/java', "../../src/compat/${project.minecraft_version}/java"]
+			resources.srcDirs = ['../../src/client/resources']
+		}
 	}
 	test {
 		java.srcDirs = ['../../src/test/java']
@@ -111,13 +123,13 @@ tasks.register('integrationTest', Test) {
 }
 
 tasks.withType(JavaCompile).configureEach {
-	it.options.release = project.java_version.toString().toInteger()
+	it.options.release = compileJavaVersion
 }
 
 java {
 	withSourcesJar()
-	sourceCompatibility = JavaVersion.toVersion(project.java_version.toString().toInteger())
-	targetCompatibility = JavaVersion.toVersion(project.java_version.toString().toInteger())
+	sourceCompatibility = JavaVersion.toVersion(compileJavaVersion)
+	targetCompatibility = JavaVersion.toVersion(compileJavaVersion)
 }
 
 base { archivesName = "speedruns-mod-${project.minecraft_version}" }
@@ -135,12 +147,15 @@ processResources {
 	def modVersion = project.version
 	def minecraftVersion = project.minecraft_version
 	def javaVersion = project.java_version
+	def fabricApiModId = project.findProperty('fabric_api_mod_id')?.toString() ?: 'fabric-api'
 	inputs.property "version", modVersion
 	inputs.property "minecraftVersion", minecraftVersion
 	inputs.property "javaVersion", javaVersion
+	inputs.property "fabricApiModId", fabricApiModId
 
 	filesMatching("fabric.mod.json") {
-		expand "version": modVersion, "minecraft_version": minecraftVersion, "java_version": javaVersion
+		expand "version": modVersion, "minecraft_version": minecraftVersion, "java_version": javaVersion,
+				"fabric_api_mod_id": fabricApiModId
 	}
 }
 

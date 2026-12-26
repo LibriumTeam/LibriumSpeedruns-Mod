@@ -2,7 +2,6 @@ package com.libriumteam.speedruns_mod;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
@@ -26,10 +25,10 @@ public final class RealtimeProtocol {
     public static ServerEvent parseServer(String raw) {
         if (raw == null || raw.isBlank() || raw.length() > MAX_MESSAGE_CHARS || raw.getBytes(StandardCharsets.UTF_8).length > MAX_MESSAGE_CHARS) return null;
         try {
-            JsonElement parsed = JsonParser.parseString(raw);
+            JsonElement parsed = JsonCompat.parse(raw);
             if (!parsed.isJsonObject()) return null;
             JsonObject root = parsed.getAsJsonObject();
-            if (!root.keySet().equals(Set.of("v", "type", "eventId", "ts", "data"))) return null;
+            if (!JsonCompat.keys(root).equals(Set.of("v", "type", "eventId", "ts", "data"))) return null;
             int version = requiredInt(root, "v");
             String type = requiredString(root, "type");
             String eventId = requiredString(root, "eventId");

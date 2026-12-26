@@ -3,7 +3,7 @@ package com.libriumteam.speedruns_mod.integration;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import com.libriumteam.speedruns_mod.JsonCompat;
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.Channel;
@@ -33,13 +33,13 @@ import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.WebSocketFrame;
 import io.netty.handler.codec.http.websocketx.WebSocketFrameAggregator;
 import io.netty.handler.codec.http.websocketx.WebSocketServerProtocolHandler;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpResponse;
-import java.util.concurrent.ThreadFactory;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -47,6 +47,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -83,7 +86,7 @@ public final class LocalRealtimeServer implements AutoCloseable {
     private final EventLoopGroup bossGroup;
     private final EventLoopGroup workerGroup;
     private final Channel serverChannel;
-    private final HttpClient proxyClient;
+    private final ExecutorService proxyExecutor;
     private final Object lock = new Object();
     private final List<UpgradeAttempt> upgrades = new ArrayList<>();
     private final List<Connection> connections = new ArrayList<>();
@@ -117,10 +120,7 @@ public final class LocalRealtimeServer implements AutoCloseable {
         ThreadFactory workerFactory = runnable -> daemon(runnable, "librium-ws-io");
         this.bossGroup = new NioEventLoopGroup(1, bossFactory);
         this.workerGroup = new NioEventLoopGroup(2, workerFactory);
-        this.proxyClient = HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_1_1)
-                .connectTimeout(Duration.ofSeconds(5))
-                .build();
+        this.proxyExecutor = Executors.newCachedThreadPool(runnable -> daemon(runnable, "librium-ws-proxy"));
         Channel bound = null;
         Throwable lastFailure = null;
         for (int attempt = 0; attempt < 25 && bound == null; attempt++) {
@@ -148,6 +148,7 @@ public final class LocalRealtimeServer implements AutoCloseable {
             }
         }
         if (bound == null) {
+            proxyExecutor.shutdownNow();
             shutdownGroups();
             throw new IllegalStateException("Cannot bind loopback realtime frontend on 127.0.0.1:" + frontendPort, lastFailure);
         }
@@ -198,7 +199,7 @@ public final class LocalRealtimeServer implements AutoCloseable {
     }
 
     public SentEvent sendEvent(String type, JsonObject data) {
-        JsonObject payload = data == null ? new JsonObject() : data.deepCopy();
+        JsonObject payload = data == null ? new JsonObject() : JsonCompat.copy(data);
         JsonObject envelope = new JsonObject();
         envelope.addProperty("v", 1);
         envelope.addProperty("type", type);
@@ -215,7 +216,7 @@ public final class LocalRealtimeServer implements AutoCloseable {
         String type = "";
         String eventId = "";
         try {
-            JsonObject envelope = JsonParser.parseString(raw).getAsJsonObject();
+            JsonObject envelope = JsonCompat.parse(raw).getAsJsonObject();
             type = envelope.has("type") ? envelope.get("type").getAsString() : "";
             eventId = envelope.has("eventId") ? envelope.get("eventId").getAsString() : "";
         } catch (RuntimeException ignored) { }
@@ -300,14 +301,14 @@ public final class LocalRealtimeServer implements AutoCloseable {
     private void onClientText(Channel channel, String text) {
         JsonObject envelope;
         try {
-            JsonElement parsed = JsonParser.parseString(text);
+            JsonElement parsed = JsonCompat.parse(text);
             if (!parsed.isJsonObject()) throw new IllegalArgumentException("not object");
             envelope = parsed.getAsJsonObject();
         } catch (RuntimeException invalid) {
             synchronized (lock) { invalidClientFrames++; }
             return;
         }
-        JsonObject copy = envelope.deepCopy();
+        JsonObject copy = JsonCompat.copy(envelope);
         String type = primitiveString(copy, "type");
         int connectionId = connectionId(channel);
         synchronized (lock) {
@@ -391,46 +392,82 @@ public final class LocalRealtimeServer implements AutoCloseable {
     }
 
     private void proxy(ChannelHandlerContext ctx, FullHttpRequest request, String uri) {
-        byte[] body = new byte[request.content().readableBytes()];
-        request.content().getBytes(request.content().readerIndex(), body);
-        java.net.http.HttpRequest.Builder builder;
-        try {
-            builder = java.net.http.HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + backend.port() + uri))
-                    .timeout(Duration.ofSeconds(20));
-        } catch (RuntimeException invalid) {
+        if (!uri.startsWith("/")) {
             sendHttp(ctx, HttpResponseStatus.BAD_REQUEST, "{\"success\":false,\"code\":\"BAD_PROXY_URI\"}");
             return;
         }
+        byte[] body = new byte[request.content().readableBytes()];
+        request.content().getBytes(request.content().readerIndex(), body);
+        Map<String, String> headers = new HashMap<>();
         for (Map.Entry<String, String> header : request.headers()) {
-            if (skipRequestHeader(header.getKey())) continue;
-            try {
-                builder.header(header.getKey(), header.getValue());
-            } catch (IllegalArgumentException restricted) { /* JDK HttpClient owns restricted headers. */ }
+            if (!skipRequestHeader(header.getKey())) headers.put(header.getKey(), header.getValue());
         }
         String method = request.method().name();
-        builder.method(method, body.length == 0 ? java.net.http.HttpRequest.BodyPublishers.noBody() : java.net.http.HttpRequest.BodyPublishers.ofByteArray(body));
-        proxyClient.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofByteArray()).whenComplete((response, failure) -> {
-            if (!ctx.channel().eventLoop().inEventLoop()) {
-                ctx.executor().execute(() -> writeProxyResponse(ctx, response, failure));
-            } else {
-                writeProxyResponse(ctx, response, failure);
+        proxyExecutor.execute(() -> {
+            int status = 502;
+            byte[] responseBody = new byte[0];
+            Map<String, List<String>> responseHeaders = new HashMap<>();
+            Throwable failure = null;
+            HttpURLConnection connection = null;
+            try {
+                URL url = new URL("http://127.0.0.1:" + backend.port() + uri);
+                connection = (HttpURLConnection) url.openConnection();
+                connection.setInstanceFollowRedirects(false);
+                connection.setUseCaches(false);
+                connection.setConnectTimeout(5_000);
+                connection.setReadTimeout(20_000);
+                connection.setRequestMethod(method);
+                for (Map.Entry<String, String> header : headers.entrySet()) {
+                    connection.setRequestProperty(header.getKey(), header.getValue());
+                }
+                if (!"GET".equals(method) && !"HEAD".equals(method)) {
+                    connection.setDoOutput(true);
+                    if (body.length > 0) {
+                        connection.setFixedLengthStreamingMode(body.length);
+                        connection.getOutputStream().write(body);
+                    } else {
+                        connection.getOutputStream().close();
+                    }
+                }
+                status = connection.getResponseCode();
+                InputStream stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
+                if (stream != null) {
+                    try (InputStream input = stream; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+                        byte[] buffer = new byte[4096];
+                        int read;
+                        while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+                        responseBody = output.toByteArray();
+                    }
+                }
+                responseHeaders = connection.getHeaderFields();
+            } catch (IOException | RuntimeException error) {
+                failure = error;
+            } finally {
+                if (connection != null) connection.disconnect();
             }
+            final int finalStatus = status;
+            final byte[] finalBody = responseBody;
+            final Map<String, List<String>> finalHeaders = responseHeaders;
+            final Throwable finalFailure = failure;
+            ctx.executor().execute(() -> writeProxyResponse(ctx, finalStatus, finalBody, finalHeaders, finalFailure));
         });
     }
 
-    private void writeProxyResponse(ChannelHandlerContext ctx, HttpResponse<byte[]> response, Throwable failure) {
+    private void writeProxyResponse(ChannelHandlerContext ctx, int status, byte[] body, Map<String, List<String>> headers, Throwable failure) {
         if (!ctx.channel().isActive()) return;
-        if (failure != null || response == null) {
+        if (failure != null) {
             sendHttp(ctx, HttpResponseStatus.BAD_GATEWAY, "{\"success\":false,\"code\":\"LOOPBACK_PROXY_FAILED\"}");
             return;
         }
-        byte[] body = response.body() == null ? new byte[0] : response.body();
         DefaultFullHttpResponse outgoing = new DefaultFullHttpResponse(
-                HttpVersion.HTTP_1_1, HttpResponseStatus.valueOf(response.statusCode()), Unpooled.wrappedBuffer(body));
-        response.headers().map().forEach((name, values) -> {
-            if (skipResponseHeader(name)) return;
-            for (String value : values) outgoing.headers().add(name, value);
-        });
+                HttpVersion.HTTP_1_1, HttpResponseStatus.valueOf(status), Unpooled.wrappedBuffer(body == null ? new byte[0] : body));
+        if (headers != null) {
+            for (Map.Entry<String, List<String>> header : headers.entrySet()) {
+                String name = header.getKey();
+                if (name == null || skipResponseHeader(name)) continue;
+                for (String value : header.getValue()) if (value != null) outgoing.headers().add(name, value);
+            }
+        }
         outgoing.headers().set(HttpHeaderNames.CONTENT_LENGTH, outgoing.content().readableBytes());
         outgoing.headers().set(HttpHeaderNames.CONNECTION, HttpHeaderValues.CLOSE);
         ctx.writeAndFlush(outgoing).addListener(ChannelFutureListener.CLOSE);
@@ -544,6 +581,7 @@ public final class LocalRealtimeServer implements AutoCloseable {
             }
             serverChannel.close().awaitUninterruptibly(2L, TimeUnit.SECONDS);
         } finally {
+            proxyExecutor.shutdownNow();
             shutdownGroups();
         }
     }

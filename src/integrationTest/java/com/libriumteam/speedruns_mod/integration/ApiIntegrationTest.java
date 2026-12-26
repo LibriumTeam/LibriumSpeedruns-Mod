@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.google.gson.JsonObject;
 import com.libriumteam.speedruns_mod.IdempotentEventLedger;
 import com.libriumteam.speedruns_mod.JdkHttpTransport;
+import com.libriumteam.speedruns_mod.JsonCompat;
 import com.libriumteam.speedruns_mod.LibriumApiClient;
 import com.libriumteam.speedruns_mod.LibriumApiClient.ApiException;
 import com.libriumteam.speedruns_mod.LibriumApiClient.NoActiveRunException;
@@ -19,12 +20,40 @@ import com.libriumteam.speedruns_mod.RunStateOwner;
 import com.libriumteam.speedruns_mod.RunTimer;
 import com.libriumteam.speedruns_mod.SpeedrunRun;
 import com.libriumteam.speedruns_mod.TargetItemTracker;
+import com.sun.net.httpserver.HttpServer;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.net.http.HttpTimeoutException;
+import java.io.InputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.SocketTimeoutException;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.security.KeyStore;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLServerSocket;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
+import javax.net.ssl.TrustManagerFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -93,7 +122,7 @@ class ApiIntegrationTest {
         var me = backend.requests("/mod/auth/me");
         assertEquals("GET", me.get(0).method()); assertEquals("Bearer " + access, me.get(0).headers().get("authorization")); assertEquals("application/json", me.get(0).headers().get("accept")); assertEquals("", me.get(0).body());
         var tokenCalls = backend.requests("/mod/auth/token"); assertEquals(2, tokenCalls.size());
-        for (var call : tokenCalls) { assertEquals("application/json", call.headers().get("content-type")); assertEquals(deviceCode, com.google.gson.JsonParser.parseString(call.body()).getAsJsonObject().get("deviceCode").getAsString()); assertFalse(call.headers().containsKey("authorization")); }
+        for (var call : tokenCalls) { assertEquals("application/json", call.headers().get("content-type")); assertEquals(deviceCode, JsonCompat.parse(call.body()).getAsJsonObject().get("deviceCode").getAsString()); assertFalse(call.headers().containsKey("authorization")); }
         assertTrue(backend.baseUrl().startsWith("http://127.0.0.1:"), "fixture is loopback only");
     }
 
@@ -174,10 +203,10 @@ class ApiIntegrationTest {
         ApiException invalid = assertThrows(ApiException.class, () -> f.event(run.id, UUID.randomUUID().toString(), "finish", run.targetId)); assertEquals(409, invalid.status()); assertEquals("INVALID_RUN_TRANSITION", invalid.code());
         assertThrows(NoActiveRunException.class, () -> f.client.get("/mod/runs/current", true));
         for (String type : new String[] {"start", "heartbeat", "disconnect", "finish"}) {
-            var calls = backend.requests("/mod/runs/" + run.id + "/events").stream().filter(r -> com.google.gson.JsonParser.parseString(r.body()).getAsJsonObject().get("type").getAsString().equals(type)).toList();
+            var calls = backend.requests("/mod/runs/" + run.id + "/events").stream().filter(r -> JsonCompat.parse(r.body()).getAsJsonObject().get("type").getAsString().equals(type)).collect(java.util.stream.Collectors.toList());
             assertFalse(calls.isEmpty()); for (var call : calls) { assertEquals("POST", call.method()); assertEquals("Bearer " + f.access.get(), call.headers().get("authorization")); assertEquals("application/json", call.headers().get("content-type")); }
         }
-        assertTrue(backend.requests("/mod/runs/" + run.id + "/events").stream().allMatch(r -> com.google.gson.JsonParser.parseString(r.body()).getAsJsonObject().has("eventId")), "every event has an operation id");
+        assertTrue(backend.requests("/mod/runs/" + run.id + "/events").stream().allMatch(r -> JsonCompat.parse(r.body()).getAsJsonObject().has("eventId")), "every event has an operation id");
     }
 
     @Test @Tag("API-RUNS") @DisplayName("API full projection drives production owner through confirmed start pause resume and stale replay")
@@ -291,9 +320,9 @@ class ApiIntegrationTest {
         var eventCalls = backend.requests("/mod/runs/" + run.id + "/events");
         assertEquals(4, eventCalls.size(), "two lost responses and exactly two idempotent retries reached the backend");
         assertEquals(2, eventCalls.stream().filter(r -> r.status() == 0).count()); assertEquals(2, eventCalls.stream().filter(r -> r.status() == 200).count());
-        assertEquals(startId, com.google.gson.JsonParser.parseString(eventCalls.get(0).body()).getAsJsonObject().get("eventId").getAsString());
-        assertEquals(startId, com.google.gson.JsonParser.parseString(eventCalls.get(1).body()).getAsJsonObject().get("eventId").getAsString());
-        var finishBodies = backend.requests("/mod/runs/" + run.id + "/events").stream().map(r -> com.google.gson.JsonParser.parseString(r.body()).getAsJsonObject()).filter(b -> b.get("type").getAsString().equals("finish")).toList();
+        assertEquals(startId, JsonCompat.parse(eventCalls.get(0).body()).getAsJsonObject().get("eventId").getAsString());
+        assertEquals(startId, JsonCompat.parse(eventCalls.get(1).body()).getAsJsonObject().get("eventId").getAsString());
+        var finishBodies = backend.requests("/mod/runs/" + run.id + "/events").stream().map(r -> JsonCompat.parse(r.body()).getAsJsonObject()).filter(b -> b.get("type").getAsString().equals("finish")).collect(java.util.stream.Collectors.toList());
         assertEquals(2, finishBodies.size()); assertEquals(finishId, finishBodies.get(0).get("eventId").getAsString()); assertEquals(finishBodies.get(0).get("eventId").getAsString(), finishBodies.get(1).get("eventId").getAsString());
     }
 
@@ -314,12 +343,12 @@ class ApiIntegrationTest {
             assertThrows(LibriumApiClient.InvalidResponseException.class, () -> f.client.get("/mod/auth/me", true), "payload: " + raw);
         }
         assertEquals("TestRunner", f.client.get("/mod/auth/me", true).get("nickname").getAsString(), "client remains usable after every bad response");
-        JsonObject base = com.google.gson.JsonParser.parseString("{\"runId\":\"r\",\"address\":\"127.0.0.1:25565\",\"targetId\":\"minecraft:diamond\",\"status\":\"issued\"}").getAsJsonObject();
+        JsonObject base = JsonCompat.parse("{\"runId\":\"r\",\"address\":\"127.0.0.1:25565\",\"targetId\":\"minecraft:diamond\",\"status\":\"issued\"}").getAsJsonObject();
         assertEquals(RunData.Status.ISSUED, RunData.parse(base).status());
-        for (String required : new String[] {"runId", "address", "targetId", "status"}) { JsonObject broken = base.deepCopy(); broken.remove(required); assertThrows(IllegalArgumentException.class, () -> RunData.parse(broken), required); }
-        JsonObject unknown = base.deepCopy(); unknown.addProperty("status", "teleported"); assertThrows(IllegalArgumentException.class, () -> RunData.parse(unknown));
-        JsonObject negative = base.deepCopy(); negative.addProperty("elapsedMilliseconds", -1); assertThrows(IllegalArgumentException.class, () -> RunData.parse(negative));
-        JsonObject wrongType = base.deepCopy(); wrongType.addProperty("revision", "many"); assertThrows(IllegalArgumentException.class, () -> RunData.parse(wrongType));
+        for (String required : new String[] {"runId", "address", "targetId", "status"}) { JsonObject broken = JsonCompat.copy(base); broken.remove(required); assertThrows(IllegalArgumentException.class, () -> RunData.parse(broken), required); }
+        JsonObject unknown = JsonCompat.copy(base); unknown.addProperty("status", "teleported"); assertThrows(IllegalArgumentException.class, () -> RunData.parse(unknown));
+        JsonObject negative = JsonCompat.copy(base); negative.addProperty("elapsedMilliseconds", -1); assertThrows(IllegalArgumentException.class, () -> RunData.parse(negative));
+        JsonObject wrongType = JsonCompat.copy(base); wrongType.addProperty("revision", "many"); assertThrows(IllegalArgumentException.class, () -> RunData.parse(wrongType));
         assertThrows(IllegalArgumentException.class, () -> RunData.parse(null));
     }
 
@@ -328,7 +357,7 @@ class ApiIntegrationTest {
         Fixture f = new Fixture(Duration.ofMillis(160)); f.pair();
         backend.delayNext("/mod/auth/me", 550);
         long before = System.nanoTime();
-        assertThrows(HttpTimeoutException.class, () -> f.client.get("/mod/auth/me", true));
+        assertThrows(SocketTimeoutException.class, () -> f.client.get("/mod/auth/me", true));
         long elapsedMillis = Duration.ofNanos(System.nanoTime() - before).toMillis(); assertTrue(elapsedMillis < 2_000, "timeout must not hang the caller");
         assertEquals("TestRunner", f.client.get("/mod/auth/me", true).get("nickname").getAsString(), "slow response does not invalidate the session");
         var run = backend.issueModRun(); backend.dropNext("/events", false);
@@ -340,5 +369,211 @@ class ApiIntegrationTest {
         backend.restart();
         assertEquals("TestRunner", f.client.get("/mod/auth/me", true).get("nickname").getAsString(), "service recovers when the backend returns");
         assertTrue(backend.requests("/mod/auth/me").size() >= 3);
+    }
+
+    @Test @Tag("API-TRANSPORT") @DisplayName("API Java 8 transport preserves methods bearer timeout and never follows redirects")
+    void transportPreservesHttpContract() throws Exception {
+        AtomicInteger followed = new AtomicInteger();
+        AtomicReference<String> redirectMethod = new AtomicReference<>();
+        AtomicReference<String> redirectAuthorization = new AtomicReference<>();
+        AtomicReference<String> echoMethod = new AtomicReference<>();
+        AtomicReference<String> echoAuthorization = new AtomicReference<>();
+        AtomicReference<String> echoContentType = new AtomicReference<>();
+        AtomicReference<String> echoBody = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
+        server.createContext("/redirect", exchange -> {
+            redirectMethod.set(exchange.getRequestMethod());
+            redirectAuthorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            exchange.getResponseHeaders().set("Location", "http://127.0.0.1:" + server.getAddress().getPort() + "/followed");
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
+        server.createContext("/followed", exchange -> {
+            followed.incrementAndGet();
+            byte[] body = "{\"followed\":true}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.createContext("/echo", exchange -> {
+            echoMethod.set(exchange.getRequestMethod());
+            echoAuthorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            echoContentType.set(exchange.getRequestHeaders().getFirst("Content-Type"));
+            echoBody.set(readUtf8(exchange.getRequestBody()));
+            byte[] body = "{\"echo\":true}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.createContext("/slow", exchange -> {
+            try { Thread.sleep(700); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            int port = server.getAddress().getPort();
+            JdkHttpTransport transport = new JdkHttpTransport(Duration.ofSeconds(2));
+            Map<String, String> headers = new LinkedHashMap<>();
+            headers.put("Accept", "application/json");
+            headers.put("Authorization", "Bearer transport-token");
+            LibriumApiClient.Response redirect = transport.send(new LibriumApiClient.Request(
+                    "GET", URI.create("http://127.0.0.1:" + port + "/redirect"), headers, null, Duration.ofSeconds(2)));
+            assertEquals(302, redirect.status());
+            assertEquals(0, followed.get(), "transport must not follow redirects");
+            assertEquals("GET", redirectMethod.get());
+            assertEquals("Bearer transport-token", redirectAuthorization.get());
+
+            Map<String, String> postHeaders = new LinkedHashMap<>();
+            postHeaders.put("Accept", "application/json");
+            postHeaders.put("Content-Type", "application/json");
+            postHeaders.put("Authorization", "Bearer transport-token");
+            LibriumApiClient.Response echo = transport.send(new LibriumApiClient.Request(
+                    "POST", URI.create("http://127.0.0.1:" + port + "/echo"), postHeaders, "{\"x\":1}", Duration.ofSeconds(2)));
+            assertEquals(200, echo.status());
+            assertEquals("{\"echo\":true}", echo.body());
+            assertEquals("POST", echoMethod.get());
+            assertEquals("Bearer transport-token", echoAuthorization.get());
+            assertEquals("application/json", echoContentType.get());
+            assertEquals("{\"x\":1}", echoBody.get());
+
+            long before = System.nanoTime();
+            assertThrows(SocketTimeoutException.class, () -> transport.send(new LibriumApiClient.Request(
+                    "GET", URI.create("http://127.0.0.1:" + port + "/slow"),
+                    Collections.<String, String>emptyMap(), null, Duration.ofMillis(120))));
+            long elapsedMillis = Duration.ofNanos(System.nanoTime() - before).toMillis();
+            assertTrue(elapsedMillis < 2_000, "request timeout must not hang the caller");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test @Tag("API-TRANSPORT") @DisplayName("API transport keeps standard TLS trust and hostname verification")
+    void transportKeepsTlsVerification() throws Exception {
+        Path directory = Files.createTempDirectory("librium-tls-contract");
+        SSLServerSocket listener = null;
+        SSLServerSocket hostnameListener = null;
+        SSLSocketFactory previousFactory = HttpsURLConnection.getDefaultSSLSocketFactory();
+        try {
+            Path store = directory.resolve("server.p12");
+            List<String> command = Arrays.asList(keytoolExecutable(), "-genkeypair", "-alias", "server",
+                    "-keyalg", "RSA", "-keysize", "2048", "-validity", "2", "-dname", "CN=localhost",
+                    "-storetype", "PKCS12", "-keystore", store.toString(),
+                    "-storepass", "changeit", "-keypass", "changeit", "-noprompt");
+            Process keytool = new ProcessBuilder(command).redirectErrorStream(true).start();
+            String keytoolOutput = readUtf8(keytool.getInputStream());
+            assertEquals(0, keytool.waitFor(), "keytool failed: " + keytoolOutput);
+            KeyStore keyStore = KeyStore.getInstance("PKCS12");
+            try (InputStream input = Files.newInputStream(store)) {
+                keyStore.load(input, "changeit".toCharArray());
+            }
+            KeyManagerFactory keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+            keyManagers.init(keyStore, "changeit".toCharArray());
+            SSLContext context = SSLContext.getInstance("TLS");
+            context.init(keyManagers.getKeyManagers(), null, null);
+            listener = (SSLServerSocket) context.getServerSocketFactory()
+                    .createServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+            final SSLServerSocket serverSocket = listener;
+            CountDownLatch accepted = new CountDownLatch(1);
+            AtomicReference<Throwable> serverFailure = new AtomicReference<>();
+            Thread server = new Thread(() -> {
+                try (SSLServerSocket socket = serverSocket;
+                     SSLSocket client = (SSLSocket) socket.accept()) {
+                    accepted.countDown();
+                    client.setSoTimeout(3_000);
+                    try { client.startHandshake(); }
+                    catch (SSLException expected) { /* client rejects the self-signed certificate */ }
+                } catch (Exception failure) {
+                    if (!serverSocket.isClosed()) serverFailure.set(failure);
+                }
+            }, "loopback-tls-server");
+            server.setDaemon(true);
+            server.start();
+            int port = listener.getLocalPort();
+            JdkHttpTransport transport = new JdkHttpTransport(Duration.ofSeconds(3));
+            IOException failure = assertThrows(IOException.class, () -> transport.send(new LibriumApiClient.Request(
+                    "GET", URI.create("https://127.0.0.1:" + port + "/"),
+                    Collections.<String, String>emptyMap(), null, Duration.ofSeconds(3))),
+                    "self-signed TLS peer must be rejected by standard trust verification");
+            assertTrue(accepted.await(2, TimeUnit.SECONDS), "TLS peer did not accept the connection");
+            boolean sslFailure = false;
+            Throwable cause = failure;
+            while (cause != null) {
+                if (cause instanceof SSLException || cause instanceof java.security.cert.CertificateException) sslFailure = true;
+                cause = cause.getCause();
+            }
+            String detail = String.valueOf(failure) + " " + String.valueOf(failure.getCause());
+            assertTrue(sslFailure || detail.contains("PKIX") || detail.toLowerCase(Locale.ROOT).contains("certificate")
+                            || detail.toLowerCase(Locale.ROOT).contains("ssl"),
+                    "expected TLS verification failure, got: " + detail);
+            server.join(2_000);
+            assertNull(serverFailure.get(), "loopback TLS server failed: " + serverFailure.get());
+
+            // Now trust this exact certificate. Connecting by IP still has to fail hostname verification
+            // because the certificate is only valid for localhost, proving the default verifier is intact.
+            TrustManagerFactory trustManagers = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+            trustManagers.init(keyStore);
+            SSLContext clientContext = SSLContext.getInstance("TLS");
+            clientContext.init(null, trustManagers.getTrustManagers(), null);
+            HttpsURLConnection.setDefaultSSLSocketFactory(clientContext.getSocketFactory());
+            hostnameListener = (SSLServerSocket) context.getServerSocketFactory()
+                    .createServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+            final SSLServerSocket secondSocket = hostnameListener;
+            CountDownLatch secondAccepted = new CountDownLatch(1);
+            AtomicReference<Throwable> secondFailure = new AtomicReference<>();
+            Thread hostnameServer = new Thread(() -> {
+                try (SSLServerSocket socket = secondSocket;
+                     SSLSocket client = (SSLSocket) socket.accept()) {
+                    secondAccepted.countDown();
+                    client.setSoTimeout(3_000);
+                    try { client.startHandshake(); }
+                    catch (SSLException expected) { /* client may abort after hostname verification */ }
+                } catch (Exception serverError) {
+                    if (!secondSocket.isClosed()) secondFailure.set(serverError);
+                }
+            }, "loopback-tls-hostname-server");
+            hostnameServer.setDaemon(true);
+            hostnameServer.start();
+            int secondPort = hostnameListener.getLocalPort();
+            IOException hostnameFailure = assertThrows(IOException.class, () -> transport.send(new LibriumApiClient.Request(
+                    "GET", URI.create("https://127.0.0.1:" + secondPort + "/"),
+                    Collections.<String, String>emptyMap(), null, Duration.ofSeconds(3))),
+                    "trusted certificate for localhost must still fail hostname verification for 127.0.0.1");
+            assertTrue(secondAccepted.await(2, TimeUnit.SECONDS), "hostname TLS peer did not accept the connection");
+            String hostnameDetail = (String.valueOf(hostnameFailure) + " " + String.valueOf(hostnameFailure.getCause()))
+                    .toLowerCase(Locale.ROOT);
+            assertTrue(hostnameDetail.contains("hostname") || hostnameDetail.contains("subject alternative")
+                            || hostnameDetail.contains("matching") || hostnameDetail.contains("certificate"),
+                    "expected hostname verification failure, got: " + hostnameDetail);
+            hostnameServer.join(2_000);
+            assertNull(secondFailure.get(), "hostname TLS server failed: " + secondFailure.get());
+        } finally {
+            HttpsURLConnection.setDefaultSSLSocketFactory(previousFactory);
+            if (listener != null) try { listener.close(); } catch (IOException ignored) { }
+            if (hostnameListener != null) try { hostnameListener.close(); } catch (IOException ignored) { }
+            try {
+                Files.deleteIfExists(directory.resolve("server.p12"));
+                Files.deleteIfExists(directory);
+            } catch (IOException ignored) { }
+        }
+    }
+
+    private static String keytoolExecutable() {
+        String name = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("windows") ? "keytool.exe" : "keytool";
+        Path current = Paths.get(System.getProperty("java.home"));
+        while (current != null) {
+            Path candidate = current.resolve("bin").resolve(name);
+            if (Files.isRegularFile(candidate)) return candidate.toString();
+            current = current.getParent();
+        }
+        throw new IllegalStateException("keytool executable was not found");
+    }
+
+    private static String readUtf8(InputStream input) throws IOException {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        byte[] buffer = new byte[4096];
+        int read;
+        while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+        return new String(output.toByteArray(), StandardCharsets.UTF_8);
     }
 }

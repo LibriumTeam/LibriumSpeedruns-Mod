@@ -185,11 +185,14 @@ jacocoTestReport {
 processResources {
 	def version = project.version
 	def minecraftVersion = project.minecraft_version
+	def fabricApiModId = project.findProperty('fabric_api_mod_id')?.toString() ?: 'fabric-api'
 	inputs.property "version", version
 	inputs.property "minecraftVersion", minecraftVersion
+	inputs.property "fabricApiModId", fabricApiModId
 
 	filesMatching("fabric.mod.json") {
-		expand "version": version, "minecraft_version": minecraftVersion, "java_version": 25
+		expand "version": version, "minecraft_version": minecraftVersion, "java_version": 25,
+				"fabric_api_mod_id": fabricApiModId
 	}
 }
 

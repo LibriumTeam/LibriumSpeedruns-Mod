@@ -4,7 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import com.libriumteam.speedruns_mod.JsonCompat;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -157,8 +158,8 @@ public final class LocalLibriumBackend implements AutoCloseable {
                 && currentSession.refresh != null && !currentSession.refresh.equals(seededRefreshToken)
                 && currentSession.refresh.startsWith("lsr_"));
         data.addProperty("currentNickname", currentSession == null ? "" : currentSession.nickname);
-        List<RecordedRequest> refreshCalls = journal.stream().filter(r -> r.path().endsWith("/mod/auth/refresh")).toList();
-        List<RecordedRequest> meCalls = journal.stream().filter(r -> r.path().endsWith("/mod/auth/me")).toList();
+        List<RecordedRequest> refreshCalls = journal.stream().filter(r -> r.path().endsWith("/mod/auth/refresh")).collect(Collectors.toList());
+        List<RecordedRequest> meCalls = journal.stream().filter(r -> r.path().endsWith("/mod/auth/me")).collect(Collectors.toList());
         data.addProperty("refreshPosts", refreshCalls.size());
         data.addProperty("refreshOk", !refreshCalls.isEmpty() && refreshCalls.stream().allMatch(r -> r.method().equals("POST") && r.status() == 200));
         data.addProperty("meGets", meCalls.size());
@@ -170,7 +171,7 @@ public final class LocalLibriumBackend implements AutoCloseable {
         boolean configPresent = false, hasRefresh = false, noAccess = false, tokenApiBound = false, refreshChanged = false;
         if (observedConfigPath != null && Files.exists(observedConfigPath)) {
             try {
-                JsonObject root = JsonParser.parseString(Files.readString(observedConfigPath, StandardCharsets.UTF_8)).getAsJsonObject();
+                JsonObject root = JsonCompat.parse(Files.readString(observedConfigPath, StandardCharsets.UTF_8)).getAsJsonObject();
                 configPresent = true;
                 String storedRefresh = root.has("refreshToken") && root.get("refreshToken").isJsonPrimitive() ? root.get("refreshToken").getAsString() : "";
                 hasRefresh = !storedRefresh.isEmpty();
@@ -204,7 +205,7 @@ public final class LocalLibriumBackend implements AutoCloseable {
         if (latch != null) latch.gate.countDown();
     }
     public synchronized List<RecordedRequest> requests() { return List.copyOf(journal); }
-    public synchronized List<RecordedRequest> requests(String suffix) { return journal.stream().filter(r -> r.path().endsWith(suffix)).toList(); }
+    public synchronized List<RecordedRequest> requests(String suffix) { return journal.stream().filter(r -> r.path().endsWith(suffix)).collect(Collectors.toList()); }
 
     /** Test-side browser approval; the mod itself never calls this route. */
     public synchronized void approve(String userCode, boolean approve) {
@@ -351,7 +352,7 @@ public final class LocalLibriumBackend implements AutoCloseable {
         authenticate(headers);
         JsonObject body = parseObject(rawBody);
         Set<String> allowed = Set.of("eventId", "type", "targetId");
-        for (String key : body.keySet()) if (!allowed.contains(key)) throw new ApiProblem(400, "INVALID_BODY");
+        for (String key : JsonCompat.keys(body)) if (!allowed.contains(key)) throw new ApiProblem(400, "INVALID_BODY");
         String eventId = text(body, "eventId"), type = text(body, "type");
         try { UUID.fromString(eventId); } catch (RuntimeException invalid) { throw new ApiProblem(400, "INVALID_BODY"); }
         if (!Set.of("start", "heartbeat", "finish", "disconnect").contains(type)) throw new ApiProblem(400, "INVALID_BODY");
@@ -413,7 +414,7 @@ public final class LocalLibriumBackend implements AutoCloseable {
         return Math.max(0, end - run.startedAtMillis - run.accumulatedPausedMillis);
     }
 
-    private static JsonObject parseObject(String raw) { try { JsonElement parsed = JsonParser.parseString(raw); if (!parsed.isJsonObject()) throw new IllegalArgumentException(); return parsed.getAsJsonObject(); } catch (RuntimeException invalid) { throw new ApiProblem(400, "INVALID_JSON"); } }
-    private static JsonObject strictBody(String raw, Set<String> required) { JsonObject object = parseObject(raw); if (!object.keySet().equals(required)) throw new ApiProblem(400, "INVALID_BODY"); return object; }
+    private static JsonObject parseObject(String raw) { try { JsonElement parsed = JsonCompat.parse(raw); if (!parsed.isJsonObject()) throw new IllegalArgumentException(); return parsed.getAsJsonObject(); } catch (RuntimeException invalid) { throw new ApiProblem(400, "INVALID_JSON"); } }
+    private static JsonObject strictBody(String raw, Set<String> required) { JsonObject object = parseObject(raw); if (!JsonCompat.keys(object).equals(required)) throw new ApiProblem(400, "INVALID_BODY"); return object; }
     private static String text(JsonObject object, String key) { JsonElement value = object.get(key); if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString() || value.getAsString().isBlank()) throw new ApiProblem(400, "INVALID_BODY"); return value.getAsString(); }
 }

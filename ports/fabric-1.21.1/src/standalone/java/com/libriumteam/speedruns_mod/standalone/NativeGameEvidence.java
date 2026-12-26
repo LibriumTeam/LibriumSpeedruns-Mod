@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -19,8 +20,8 @@ final class NativeGameEvidence {
 
     NativeGameEvidence(String suite) {
         this.suite = suite;
-        junitDirectory = Path.of(System.getProperty("speedruns.test.junitDir", "build/test-results/clientSmokeTest"));
-        artifactDirectory = Path.of(System.getProperty("speedruns.test.artifactDir", "build/ci/logs/metadata"));
+        junitDirectory = Paths.get(System.getProperty("speedruns.test.junitDir", "build/test-results/clientSmokeTest"));
+        artifactDirectory = Paths.get(System.getProperty("speedruns.test.artifactDir", "build/ci/logs/metadata"));
     }
 
     void check(String id, String name, Checked action) {

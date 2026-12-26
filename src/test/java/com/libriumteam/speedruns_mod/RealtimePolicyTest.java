@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import com.libriumteam.speedruns_mod.JsonCompat;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -55,12 +55,12 @@ class RealtimePolicyTest {
 
     @Test @DisplayName("WS client hello is strict and preserves Cyrillic device names")
     void hello() {
-        JsonObject hello = JsonParser.parseString(RealtimeProtocol.clientHello("test-version", "1.0.2", "  Домашний ПК  ")).getAsJsonObject();
-        assertEquals(java.util.Set.of("v", "type", "data"), hello.keySet());
+        JsonObject hello = JsonCompat.parse(RealtimeProtocol.clientHello("test-version", "1.0.2", "  Домашний ПК  ")).getAsJsonObject();
+        assertEquals(java.util.Set.of("v", "type", "data"), JsonCompat.keys(hello));
         assertEquals(1, hello.get("v").getAsInt());
         assertEquals("client.hello", hello.get("type").getAsString());
         JsonObject data = hello.getAsJsonObject("data");
-        assertEquals(java.util.Set.of("minecraftVersion", "modVersion", "deviceName"), data.keySet());
+        assertEquals(java.util.Set.of("minecraftVersion", "modVersion", "deviceName"), JsonCompat.keys(data));
         assertEquals("Домашний ПК", data.get("deviceName").getAsString());
         assertThrows(IllegalArgumentException.class, () -> RealtimeProtocol.clientHello("", "1.0.2", "PC"));
         assertThrows(IllegalArgumentException.class, () -> RealtimeProtocol.clientHello("test-version", "bad version!", "PC"));
@@ -72,7 +72,7 @@ class RealtimePolicyTest {
     @Test @DisplayName("WS command acknowledgements are strict")
     void acknowledgements() {
         for (String status : new String[] {"opened", "notified", "rejected"}) {
-            JsonObject ack = JsonParser.parseString(RealtimeProtocol.commandAck(COMMAND_ID, status, null)).getAsJsonObject();
+            JsonObject ack = JsonCompat.parse(RealtimeProtocol.commandAck(COMMAND_ID, status, null)).getAsJsonObject();
             assertEquals("client.command_ack", ack.get("type").getAsString());
             assertEquals(COMMAND_ID, ack.getAsJsonObject("data").get("commandId").getAsString());
             assertEquals(status, ack.getAsJsonObject("data").get("status").getAsString());

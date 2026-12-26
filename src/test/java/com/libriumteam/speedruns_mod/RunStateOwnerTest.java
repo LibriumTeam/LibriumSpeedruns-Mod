@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import com.libriumteam.speedruns_mod.JsonCompat;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.BeforeEach;
@@ -344,7 +344,7 @@ class RunStateOwnerTest {
 
     @Test @DisplayName("RUN-OWNER parses nullable pausedAt and idempotent event metadata")
     void parsesProjectionContract() {
-        JsonObject json = JsonParser.parseString("{\"runId\":\"r1\",\"address\":\"127.0.0.1:25575\",\"targetId\":\"minecraft:diamond\",\"status\":\"running\",\"elapsedMilliseconds\":42,\"revision\":3,\"pausedAt\":\"" + PAUSED_AT + "\",\"eventStatus\":\"running\",\"replayed\":true}").getAsJsonObject();
+        JsonObject json = JsonCompat.parse("{\"runId\":\"r1\",\"address\":\"127.0.0.1:25575\",\"targetId\":\"minecraft:diamond\",\"status\":\"running\",\"elapsedMilliseconds\":42,\"revision\":3,\"pausedAt\":\"" + PAUSED_AT + "\",\"eventStatus\":\"running\",\"replayed\":true}").getAsJsonObject();
         RunData.EventProjection event = RunData.parseEvent(json);
         assertEquals(RunData.Status.RUNNING, event.run().status());
         assertEquals(PAUSED_AT, event.run().pausedAt());

@@ -1,0 +1,7 @@
+nv-websocket-client 2.14
+Copyright (C) 2012-2021 Neo Visionaries Inc.
+Licensed under the Apache License, Version 2.0.
+
+The dependency is packaged unmodified inside this JAR (package com.neovisionaries.ws.client)
+to provide the Java 8 compatible WebSocket transport. See the Apache License, Version 2.0:
+https://www.apache.org/licenses/LICENSE-2.0.txt

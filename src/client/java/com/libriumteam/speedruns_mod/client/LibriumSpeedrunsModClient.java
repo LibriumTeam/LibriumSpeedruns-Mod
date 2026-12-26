@@ -88,11 +88,8 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
             }
             if(s.connecting&&!s.runSnapshot().locallyActive()&&!s.busy&&client.player!=null&&client.level!=null){
                 RunStateOwner.Snapshot run=s.runSnapshot();
-                var actual=client.getCurrentServer();
-                var expected=net.minecraft.client.multiplayer.resolver.ServerAddress.parseString(run.address());
-                var joined=actual==null?null:net.minecraft.client.multiplayer.resolver.ServerAddress.parseString(actual.ip);
                 s.connecting=false;
-                if(joined!=null&&expected.getHost().equalsIgnoreCase(joined.getHost())&&expected.getPort()==joined.getPort()){
+                if(ClientCompat.isCurrentServer(client,run.address())){
                     s.beginTargetTracking(countTarget(client,run));s.event("start");
                 }else{s.startFailed=true;s.message="Не удалось проверить адрес сервера";}
             }

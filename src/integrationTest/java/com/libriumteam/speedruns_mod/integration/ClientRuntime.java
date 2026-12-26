@@ -3,6 +3,7 @@ package com.libriumteam.speedruns_mod.integration;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,7 +19,12 @@ public final class ClientRuntime {
     public static String minecraftVersion() { return modVersion("minecraft"); }
     public static String speedrunsModVersion() { return modVersion("speedruns-mod"); }
     public static String loaderVersion() { return modVersion("fabricloader"); }
-    public static String fabricApiVersion() { return modVersion("fabric-api"); }
+    public static String fabricApiModId() {
+        if (FabricLoader.getInstance().getModContainer("fabric-api").isPresent()) return "fabric-api";
+        if (FabricLoader.getInstance().getModContainer("fabric").isPresent()) return "fabric";
+        return "fabric-api";
+    }
+    public static String fabricApiVersion() { return modVersion(fabricApiModId()); }
     public static String optionalModVersion(String id) {
         return FabricLoader.getInstance().getModContainer(id)
                 .map(container -> container.getMetadata().getVersion().getFriendlyString())
@@ -32,6 +38,10 @@ public final class ClientRuntime {
     public static String expectedMinecraftVersion() { return expected("speedruns.test.expectedMinecraftVersion"); }
     public static String expectedLoaderVersion() { return expected("speedruns.test.expectedLoaderVersion"); }
     public static String expectedFabricApiVersion() { return expected("speedruns.test.expectedFabricApiVersion"); }
+    public static String expectedFabricApiModId() {
+        String value = System.getProperty("speedruns.test.expectedFabricApiModId", "");
+        return value.isBlank() ? "fabric-api" : value;
+    }
     public static String expectedModMenuVersion() { return expected("speedruns.test.expectedModMenuVersion"); }
     public static String expectedModVersion() { return expected("speedruns.test.expectedModVersion"); }
     public static int minimumJavaVersion() {
@@ -47,6 +57,8 @@ public final class ClientRuntime {
         json.addProperty("expectedModVersion", expectedModVersion());
         json.addProperty("fabricLoaderVersion", loaderVersion());
         json.addProperty("expectedLoaderVersion", expectedLoaderVersion());
+        json.addProperty("fabricApiModId", fabricApiModId());
+        json.addProperty("expectedFabricApiModId", expectedFabricApiModId());
         json.addProperty("fabricApiVersion", fabricApiVersion());
         json.addProperty("expectedFabricApiVersion", expectedFabricApiVersion());
         json.addProperty("modMenuLoaded", FabricLoader.getInstance().isModLoaded("modmenu"));
@@ -56,9 +68,31 @@ public final class ClientRuntime {
         json.addProperty("minimumJavaVersion", minimumJavaVersion());
         json.addProperty("javaVendor", System.getProperty("java.vendor"));
         json.addProperty("javaVmName", System.getProperty("java.vm.name"));
-        json.addProperty("pid", ProcessHandle.current().pid());
+        json.addProperty("pid", processId());
         json.addProperty("gameDir", FabricLoader.getInstance().getGameDir().getFileName().toString());
         return json;
+    }
+
+    public static long processId() {
+        String name = ManagementFactory.getRuntimeMXBean().getName();
+        int marker = name.indexOf('@');
+        try {
+            return Long.parseLong(marker > 0 ? name.substring(0, marker) : name);
+        } catch (NumberFormatException ignored) {
+            return -1L;
+        }
+    }
+
+    public static int javaMajor() {
+        String version = System.getProperty("java.specification.version", "8");
+        if (version.startsWith("1.")) version = version.substring(2);
+        int dot = version.indexOf('.');
+        if (dot >= 0) version = version.substring(0, dot);
+        try {
+            return Integer.parseInt(version);
+        } catch (NumberFormatException ignored) {
+            return 8;
+        }
     }
 
     public static void requireExpectedRuntime(boolean expectModMenu) {
@@ -66,10 +100,12 @@ public final class ClientRuntime {
                 "loaded Minecraft version " + minecraftVersion() + " != expected " + expectedMinecraftVersion());
         require(loaderVersion().equals(expectedLoaderVersion()),
                 "loaded Fabric Loader version " + loaderVersion() + " != expected " + expectedLoaderVersion());
+        require(fabricApiModId().equals(expectedFabricApiModId()),
+                "loaded Fabric API mod id " + fabricApiModId() + " != expected " + expectedFabricApiModId());
         require(fabricApiVersion().equals(expectedFabricApiVersion()),
                 "loaded Fabric API version " + fabricApiVersion() + " != expected " + expectedFabricApiVersion());
         int minimumJava = minimumJavaVersion();
-        require(Runtime.version().feature() >= minimumJava,
+        require(javaMajor() >= minimumJava,
                 "Java " + minimumJava + "+ is required, running " + System.getProperty("java.version"));
         if (expectModMenu) {
             require(FabricLoader.getInstance().isModLoaded("modmenu"), "Mod Menu is not loaded in the Mod Menu profile");

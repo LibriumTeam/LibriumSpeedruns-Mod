@@ -1,5 +1,6 @@
 package com.libriumteam.speedruns_mod.standalone;
 
+import com.libriumteam.speedruns_mod.integration.ClientRuntime;
 import java.util.concurrent.atomic.AtomicBoolean;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -20,7 +21,7 @@ public final class StandaloneClientTests implements ClientModInitializer {
     public void onInitializeClient() {
         String suite = System.getProperty("speedruns.test.suite", "smoke");
         LOGGER.info("Standalone test mod initializing; suite={} javaVersion={} javaMajor={} javaHome={} gameDir={} configDir={}",
-                suite, System.getProperty("java.version"), Runtime.version().feature(), System.getProperty("java.home"),
+                suite, System.getProperty("java.version"), ClientRuntime.javaMajor(), System.getProperty("java.home"),
                 FabricPaths.gameDir(), FabricPaths.configDir());
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (harness == null) harness = new ClientHarness(client);

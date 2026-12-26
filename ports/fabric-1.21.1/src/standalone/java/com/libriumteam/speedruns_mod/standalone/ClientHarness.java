@@ -17,7 +17,6 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
@@ -140,7 +139,7 @@ final class ClientHarness {
         Path target = runDir.resolve("screenshots").resolve(fileName);
         CompletableFuture<Void> saved = new CompletableFuture<>();
         onClient(() -> {
-            Screenshot.grab(runDir.toFile(), fileName, client.getMainRenderTarget(), message -> saved.complete(null));
+            ClientCompat.grabScreenshot(client, runDir.toFile(), fileName, message -> saved.complete(null));
             return null;
         });
         try {

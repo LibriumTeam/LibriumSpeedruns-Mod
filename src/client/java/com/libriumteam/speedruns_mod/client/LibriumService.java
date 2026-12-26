@@ -14,7 +14,6 @@ import com.google.gson.*;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import java.net.URI;
-import java.net.http.*;
 import java.nio.file.*;
 import java.time.Duration;
 import java.util.concurrent.ExecutorService;
@@ -180,7 +179,7 @@ public final class LibriumService {
                         LibriumRealtime.INSTANCE.onLoggedOut();
                         clearLocalSession("Привязка больше не действует. Привяжите аккаунт заново.");
                     } else {
-                        message=e instanceof NoActiveRunException ? e.getMessage() : e instanceof java.net.ConnectException ? "Нет связи с сервером Librium" : e instanceof HttpTimeoutException ? "Сервер Librium не ответил вовремя. Повторите запрос." : e instanceof java.io.IOException ? "Соединение с сервером Librium прервано. Проверьте адрес API и доступность сервера." : "Ошибка: "+e.getMessage();
+                        message=e instanceof NoActiveRunException ? e.getMessage() : e instanceof java.net.ConnectException ? "Нет связи с сервером Librium" : e instanceof java.net.SocketTimeoutException ? "Сервер Librium не ответил вовремя. Повторите запрос." : e instanceof java.io.IOException ? "Соединение с сервером Librium прервано. Проверьте адрес API и доступность сервера." : "Ошибка: "+e.getMessage();
                     }
                 }
             } finally {

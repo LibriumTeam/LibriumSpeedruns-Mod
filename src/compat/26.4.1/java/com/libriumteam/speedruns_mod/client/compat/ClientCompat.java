@@ -45,6 +45,7 @@ public final class ClientCompat {
     }
 
     public static List<AbstractWidget> screenWidgets(Screen screen) { return Screens.getWidgets(screen); }
+    public static int escapeKey() { return InputConstants.KEY_ESCAPE; }
     public static void resetTitleTimes(Minecraft client) { client.gui.hud.resetTitleTimes(); }
     public static void setSubtitle(Minecraft client, Component text) { client.gui.hud.setSubtitle(text); }
     public static void setTitle(Minecraft client, Component text) { client.gui.hud.setTitle(text); }
@@ -60,6 +61,22 @@ public final class ClientCompat {
 
     public static void startConnecting(Screen parent, Minecraft client, ServerAddress address, ServerData data) {
         ConnectScreen.startConnecting(parent, client, address, data, false, null);
+    }
+
+    public static void startConnecting(Screen parent, Minecraft client, String address, ServerData data) {
+        startConnecting(parent, client, ServerAddress.parseString(address), data);
+    }
+
+    public static boolean isCurrentServer(Minecraft client, String expectedAddress) {
+        ServerData current = client.getCurrentServer();
+        if (current == null) return false;
+        ServerAddress expected = ServerAddress.parseString(expectedAddress);
+        ServerAddress joined = ServerAddress.parseString(current.ip);
+        return expected.getHost().equalsIgnoreCase(joined.getHost()) && expected.getPort() == joined.getPort();
+    }
+
+    public static ClassLoader serverResolverClassLoader() {
+        return net.minecraft.client.multiplayer.resolver.ServerNameResolver.class.getClassLoader();
     }
 
     public static ServerPingState serverState(ServerData data) {

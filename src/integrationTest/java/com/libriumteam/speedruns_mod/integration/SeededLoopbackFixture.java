@@ -1,10 +1,11 @@
 package com.libriumteam.speedruns_mod.integration;
 
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import com.libriumteam.speedruns_mod.JsonCompat;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 
@@ -25,9 +26,9 @@ public final class SeededLoopbackFixture {
             System.exit(2);
             return;
         }
-        final Path configPath = Path.of(args[0]).toAbsolutePath();
+        final Path configPath = Paths.get(args[0]).toAbsolutePath();
         final int port = Integer.parseInt(args[1]);
-        final Path readyFile = Path.of(args[2]).toAbsolutePath();
+        final Path readyFile = Paths.get(args[2]).toAbsolutePath();
         if (!Files.exists(configPath)) {
             System.err.println("Preserved isolated test config is missing");
             System.exit(3);
@@ -35,7 +36,7 @@ public final class SeededLoopbackFixture {
         }
         final JsonObject root;
         try {
-            root = JsonParser.parseString(Files.readString(configPath, StandardCharsets.UTF_8)).getAsJsonObject();
+            root = JsonCompat.parse(Files.readString(configPath, StandardCharsets.UTF_8)).getAsJsonObject();
         } catch (RuntimeException malformed) {
             System.err.println("Preserved isolated test config is not valid JSON");
             System.exit(3);
@@ -47,7 +48,7 @@ public final class SeededLoopbackFixture {
         final String tokenApi = string(root, "tokenApi");
         final String expectedSite = "http://127.0.0.1:" + port;
         final String expectedApi = expectedSite + "/speedruns";
-        final boolean refreshOnly = !root.has("accessToken") && REFRESH_ONLY_KEYS.containsAll(root.keySet());
+        final boolean refreshOnly = !root.has("accessToken") && REFRESH_ONLY_KEYS.containsAll(JsonCompat.keys(root));
         final boolean loopback = expectedSite.equals(site) && expectedApi.equals(api);
         final boolean tokenApiBound = expectedApi.equals(tokenApi);
         if (!refreshOnly || !loopback || !tokenApiBound || refresh.isEmpty()) {

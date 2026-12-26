@@ -70,7 +70,8 @@ public class RunScreen extends CompatScreen {
                 try{
                     // Mojang discovers its address checker with ServiceLoader; the common
                     // pool otherwise uses a different loader from Fabric's game classes.
-                    thread.setContextClassLoader(net.minecraft.client.multiplayer.resolver.ServerNameResolver.class.getClassLoader());
+                    ClassLoader resolverLoader = ClientCompat.serverResolverClassLoader();
+                    if (resolverLoader != null) thread.setContextClassLoader(resolverLoader);
                     if(!removed)ClientCompat.pingServer(pinger,data,()->{},()->minecraft.execute(()->ClientCompat.setServerState(data,data.protocol==net.minecraft.SharedConstants.getProtocolVersion()?ClientCompat.ServerPingState.SUCCESSFUL:ClientCompat.ServerPingState.INCOMPATIBLE)));
                 }catch(Exception | LinkageError e){ClientCompat.setServerState(data,ClientCompat.ServerPingState.UNREACHABLE);}
                 finally{thread.setContextClassLoader(previous);}

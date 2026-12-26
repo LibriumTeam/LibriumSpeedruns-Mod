@@ -11,7 +11,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ServerData;
-import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.network.chat.Component;
 import java.net.URI;
 
@@ -63,19 +62,14 @@ public class LibriumScreen extends CompatScreen {
         if(!run.hasRun()||run.address().isEmpty()){s.message="Сначала загрузите задание";return;}
         s.startFailed=false;
         Minecraft mc=Minecraft.getInstance();
-        ServerAddress expected=ServerAddress.parseString(run.address());
-        ServerData current=mc.getCurrentServer();
-        if(mc.player!=null&&mc.level!=null&&current!=null){
-            ServerAddress joined=ServerAddress.parseString(current.ip);
-            if(expected.getHost().equalsIgnoreCase(joined.getHost())&&expected.getPort()==joined.getPort()){
-                s.connecting=!s.running();
-                ClientCompat.setScreen(mc,null);
-                return;
-            }
+        if(mc.player!=null&&mc.level!=null&&ClientCompat.isCurrentServer(mc,run.address())){
+            s.connecting=!s.running();
+            ClientCompat.setScreen(mc,null);
+            return;
         }
         s.connecting=true;
         ServerData data=ClientCompat.createServerData("Librium Speedruns",run.address());
-        ClientCompat.startConnecting(parent,mc,expected,data);
+        ClientCompat.startConnecting(parent,mc,run.address(),data);
     }
     @Override protected void renderScreen(UiGraphics g,int mx,int my,float delta){
         g.centeredText(font,title,width/2,Math.max(8,buttonY-42),0xffffffff);

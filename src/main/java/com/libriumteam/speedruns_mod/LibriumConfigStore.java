@@ -1,7 +1,6 @@
 package com.libriumteam.speedruns_mod;
 
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -63,7 +62,7 @@ public final class LibriumConfigStore {
         try {
             exists = filesystem.exists(file);
             if (exists) {
-                JsonObject root = JsonParser.parseString(filesystem.readString(file)).getAsJsonObject();
+                JsonObject root = JsonCompat.parse(filesystem.readString(file)).getAsJsonObject();
                 rawSite = string(root, "site", rawSite);
                 rawApi = string(root, "api", rawApi);
                 rawRefresh = string(root, "refreshToken", "");

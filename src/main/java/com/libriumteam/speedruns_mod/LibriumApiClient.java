@@ -2,7 +2,6 @@ package com.libriumteam.speedruns_mod;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.net.URI;
 import java.time.Duration;
@@ -100,7 +99,7 @@ public final class LibriumApiClient {
         if (raw == null || raw.isBlank()) throw new InvalidResponseException("Некорректный ответ сервера: пустой ответ");
         final JsonObject envelope;
         try {
-            JsonElement parsed = JsonParser.parseString(raw);
+            JsonElement parsed = JsonCompat.parse(raw);
             if (!parsed.isJsonObject()) throw new InvalidResponseException("Некорректный ответ сервера: ожидался JSON-объект");
             envelope = parsed.getAsJsonObject();
         } catch (InvalidResponseException invalid) {
@@ -116,7 +115,7 @@ public final class LibriumApiClient {
     private static String errorCode(String raw) {
         if (raw == null || raw.isBlank()) return "";
         try {
-            JsonElement parsed = JsonParser.parseString(raw);
+            JsonElement parsed = JsonCompat.parse(raw);
             if (!parsed.isJsonObject()) return "";
             JsonElement code = parsed.getAsJsonObject().get("code");
             return code != null && code.isJsonPrimitive() ? code.getAsString() : "";

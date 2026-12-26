@@ -146,7 +146,7 @@ class LibriumConfigTest {
         assertEquals("refresh-secret", loaded.config().refreshToken());
         assertFalse(loaded.shouldSave());
         try (var entries = Files.list(directory)) {
-            assertEquals(List.of(file), entries.toList(), "atomic save must not leave temporary files");
+            assertEquals(List.of(file), entries.collect(java.util.stream.Collectors.toList()), "atomic save must not leave temporary files");
         }
     }
 
@@ -165,6 +165,6 @@ class LibriumConfigTest {
         assertEquals(1, filesystem.writes);
         assertEquals(original, Files.readString(file));
         assertEquals("old", store.load().config().refreshToken());
-        try (var entries = Files.list(directory)) { assertEquals(List.of(file), entries.toList()); }
+        try (var entries = Files.list(directory)) { assertEquals(List.of(file), entries.collect(java.util.stream.Collectors.toList())); }
     }
 }

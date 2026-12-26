@@ -2,7 +2,7 @@ package com.libriumteam.speedruns_mod.standalone;
 
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import com.libriumteam.speedruns_mod.JsonCompat;
 import com.libriumteam.speedruns_mod.MixinProbe;
 import com.libriumteam.speedruns_mod.RealtimeState;
 import com.libriumteam.speedruns_mod.client.LibriumRealtime;
@@ -18,11 +18,11 @@ import com.libriumteam.speedruns_mod.client.compat.WidgetCompat;
 import com.libriumteam.speedruns_mod.integration.ClientRuntime;
 import com.libriumteam.speedruns_mod.integration.LocalLibriumBackend;
 import com.libriumteam.speedruns_mod.integration.LocalRealtimeServer;
-import com.mojang.blaze3d.platform.InputConstants;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -57,7 +57,7 @@ final class NativeStandaloneSuite {
 
     static void run(ClientHarness harness, NativeGameEvidence evidence, String suite) throws Exception {
         boolean full = "full".equals(suite);
-        Path artifactDir = Path.of(System.getProperty("speedruns.test.artifactDir", "build/ci/logs/metadata"));
+        Path artifactDir = Paths.get(System.getProperty("speedruns.test.artifactDir", "build/ci/logs/metadata"));
         ClientRuntime.writeArtifact(suite, artifactDir);
         try {
             evidence.check("SAFETY-LOOPBACK", "Isolated run directory, loopback config/service URLs, empty session and local server address verified before any click", SafetyGuard::verifyNoSession);
@@ -114,7 +114,7 @@ final class NativeStandaloneSuite {
             require(labels.contains("Открыть сайт Librium"), "website action missing: " + labels);
         });
         evidence.check("GAME-08", "Escape returns to the main menu and the title entry remains usable", () -> {
-            h.pressKey(InputConstants.KEY_ESCAPE);
+            h.pressKey(ClientCompat.escapeKey());
             h.waitForScreen(TitleScreen.class, 200);
             h.waitTicks(1);
             require(h.computeButton("Librium Speedruns") != null, "title entry did not return after closing the screen");
@@ -171,7 +171,7 @@ final class NativeStandaloneSuite {
                 LibriumRealtime realtime = LibriumRealtime.INSTANCE;
                 h.waitFor("manual sync state", c -> realtime.state() == RealtimeState.MANUAL_SYNC, 200);
                 List<LocalLibriumBackend.RecordedRequest> attempts = api.requests().stream()
-                        .filter(request -> request.path().equals("/speedruns/realtime")).toList();
+                        .filter(request -> request.path().equals("/speedruns/realtime")).collect(java.util.stream.Collectors.toList());
                 require(!attempts.isEmpty(), "client did not attempt a realtime handshake against the HTTP fixture");
                 for (LocalLibriumBackend.RecordedRequest attempt : attempts) {
                     require(attempt.method().equals("GET"), "realtime upgrade must use GET");
@@ -220,7 +220,8 @@ final class NativeStandaloneSuite {
                         "minecraft:diorite_slab rendered no light near-neutral slab pixels: lightNeutral=" + lightNeutral);
             });
 
-            if ("1.20.1".equals(ClientRuntime.minecraftVersion()) || "1.18.2".equals(ClientRuntime.minecraftVersion())) {
+            if ("1.20.1".equals(ClientRuntime.minecraftVersion()) || "1.18.2".equals(ClientRuntime.minecraftVersion())
+                    || "1.16.5".equals(ClientRuntime.minecraftVersion())) {
                 evidence.check("NATIVE-UI-BACKGROUND", ClientRuntime.minecraftVersion() + " menu, pairing and assignment screens render the stock background without parent UI bleed-through", () -> {
                     require(!backgroundFrames.isEmpty(), "no native UI background frames were captured");
                     int[] layout = h.onClient(c -> new int[] {
@@ -249,7 +250,7 @@ final class NativeStandaloneSuite {
                 require(api.requests("/mod/runs/" + issued.id + "/events").isEmpty(), "event before clicking connect");
                 Screen productScreen = h.onClient(c -> c.screen);
                 DedicatedServerProcess server = new DedicatedServerProcess(h.runDir(),
-                        Path.of(System.getProperty("speedruns.test.serverJar")).toAbsolutePath().normalize(), serverAddress);
+                        Paths.get(System.getProperty("speedruns.test.serverJar")).toAbsolutePath().normalize(), serverAddress);
                 serverRef[0] = server;
                 server.start();
                 server.awaitReady(90_000L);
@@ -349,7 +350,7 @@ final class NativeStandaloneSuite {
                 h.takeScreenshot("native-11-finished");
                 List<LocalLibriumBackend.RecordedRequest> acceptedFinish = acceptedEvents(api, issued.id, "finish");
                 assertEqualsCount(1, acceptedFinish.size(), "accepted finish event count");
-                JsonObject finishBody = JsonParser.parseString(acceptedFinish.get(0).body()).getAsJsonObject();
+                JsonObject finishBody = JsonCompat.parse(acceptedFinish.get(0).body()).getAsJsonObject();
                 require(DIORITE_SLAB.equals(finishBody.get("targetId").getAsString()),
                         "finish targetId mismatch: " + finishBody);
                 require(api.currentRun().revision == revisionBeforeFinish.get() + 1,
@@ -472,10 +473,10 @@ final class NativeStandaloneSuite {
                 require(attempt.authorizationHeaderPresent() && attempt.authorized(), "upgrade bearer token missing/invalid");
                 require(server.allUpgradeAttemptsAuthorized(), "unauthorized upgrade attempt observed");
                 JsonObject envelope = server.helloList().get(0).envelope();
-                require(envelope.keySet().equals(Set.of("v", "type", "data")) && envelope.get("v").getAsInt() == 1
+                require(JsonCompat.keys(envelope).equals(Set.of("v", "type", "data")) && envelope.get("v").getAsInt() == 1
                         && "client.hello".equals(envelope.get("type").getAsString()), "unexpected client.hello envelope");
                 JsonObject data = server.helloList().get(0).data();
-                require(data.keySet().equals(Set.of("minecraftVersion", "modVersion", "deviceName")), "client.hello keys: " + data.keySet());
+                require(JsonCompat.keys(data).equals(Set.of("minecraftVersion", "modVersion", "deviceName")), "client.hello keys: " + JsonCompat.keys(data));
                 require(ClientRuntime.minecraftVersion().equals(data.get("minecraftVersion").getAsString()), "client.hello minecraftVersion mismatch");
                 require(ClientRuntime.expectedModVersion().equals(data.get("modVersion").getAsString()), "client.hello modVersion mismatch");
                 require(!api.containsCredential(envelope.toString()), "credential leaked into client.hello");
@@ -525,10 +526,10 @@ final class NativeStandaloneSuite {
                 List<LocalRealtimeServer.ClientAck> acks = server.ackList();
                 assertEqualsCount(1, acks.size(), "client.command_ack count");
                 JsonObject envelope = acks.get(0).envelope();
-                require(envelope.keySet().equals(Set.of("v", "type", "data")) && envelope.get("v").getAsInt() == 1
+                require(JsonCompat.keys(envelope).equals(Set.of("v", "type", "data")) && envelope.get("v").getAsInt() == 1
                         && "client.command_ack".equals(envelope.get("type").getAsString()), "unexpected client.command_ack");
                 JsonObject ack = acks.get(0).data();
-                require(ack.keySet().equals(Set.of("commandId", "status")) && commandId.equals(ack.get("commandId").getAsString())
+                require(JsonCompat.keys(ack).equals(Set.of("commandId", "status")) && commandId.equals(ack.get("commandId").getAsString())
                         && "opened".equals(ack.get("status").getAsString()), "unexpected ACK data: " + ack);
                 h.takeScreenshot("ws-06-open-run-ack");
             });
@@ -576,7 +577,7 @@ final class NativeStandaloneSuite {
 
     private static void writeObservations(LibriumService service, LocalLibriumBackend api, String runId,
                                           String serverAddress, String serverVersion) throws IOException {
-        Path artifactDir = Path.of(System.getProperty("speedruns.test.artifactDir", "build/ci/logs/metadata"));
+        Path artifactDir = Paths.get(System.getProperty("speedruns.test.artifactDir", "build/ci/logs/metadata"));
         Files.createDirectories(artifactDir);
         JsonObject root = new JsonObject();
         root.addProperty("suite", System.getProperty("speedruns.test.suite", "smoke"));
@@ -608,26 +609,24 @@ final class NativeStandaloneSuite {
     private static List<LocalLibriumBackend.RecordedRequest> acceptedEvents(LocalLibriumBackend api, String runId, String type) {
         return api.requests("/mod/runs/" + runId + "/events").stream()
                 .filter(request -> request.status() == 200)
-                .filter(request -> JsonParser.parseString(request.body()).getAsJsonObject().get("type").getAsString().equals(type))
-                .toList();
+                .filter(request -> JsonCompat.parse(request.body()).getAsJsonObject().get("type").getAsString().equals(type))
+                .collect(java.util.stream.Collectors.toList());
     }
 
     private static List<String> acceptedEventTypes(LocalLibriumBackend api, String runId) {
         return api.requests("/mod/runs/" + runId + "/events").stream()
                 .filter(request -> request.status() == 200)
-                .map(request -> JsonParser.parseString(request.body()).getAsJsonObject().get("type").getAsString())
-                .toList();
+                .map(request -> JsonCompat.parse(request.body()).getAsJsonObject().get("type").getAsString())
+                .collect(java.util.stream.Collectors.toList());
     }
 
     private static int itemCount(Minecraft client, String id) {
         if (client.player == null) return 0;
-        int count = 0;
-        var inventory = client.player.getInventory();
-        for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
-            ItemStack stack = inventory.getItem(slot);
-            if (!stack.isEmpty() && ItemCompat.id(stack.getItem()).equals(id)) count += stack.getCount();
-        }
-        return count;
+        com.libriumteam.speedruns_mod.client.compat.CompatId identifier =
+                com.libriumteam.speedruns_mod.client.compat.CompatId.tryParse(id);
+        if (identifier == null) return 0;
+        net.minecraft.world.item.Item item = ItemCompat.resolveItem(identifier);
+        return ClientCompat.countInventoryItem(client.player, item);
     }
 
     private static String hudTitle(Minecraft client) {

@@ -30,27 +30,34 @@ if (localMenuResources.isDirectory()
 	menuResourceDirs << localMenuResources
 }
 
+def clientOutput = sourceSets.findByName('client') != null ? sourceSets.client.output : files()
 sourceSets {
 	standalone {
 		java.srcDirs = standaloneJavaDirs
 		resources.srcDirs = standaloneResourceDirs
-		compileClasspath += sourceSets.main.output + sourceSets.client.output + sourceSets.integrationTest.output.classesDirs
-		runtimeClasspath += sourceSets.main.output + sourceSets.client.output + sourceSets.integrationTest.output.classesDirs
+		compileClasspath += sourceSets.main.output + clientOutput + sourceSets.integrationTest.output.classesDirs
+		runtimeClasspath += sourceSets.main.output + clientOutput + sourceSets.integrationTest.output.classesDirs
 	}
 	standalonemenu {
 		java.srcDirs = []
 		resources.srcDirs = menuResourceDirs
 		// Only the shared test classes, never the first profile's fabric.mod.json resources.
-		compileClasspath += sourceSets.standalone.output.classesDirs + sourceSets.main.output + sourceSets.client.output + sourceSets.integrationTest.output.classesDirs
-		runtimeClasspath += sourceSets.standalone.output.classesDirs + sourceSets.main.output + sourceSets.client.output + sourceSets.integrationTest.output.classesDirs
+		compileClasspath += sourceSets.standalone.output.classesDirs + sourceSets.main.output + clientOutput + sourceSets.integrationTest.output.classesDirs
+		runtimeClasspath += sourceSets.standalone.output.classesDirs + sourceSets.main.output + clientOutput + sourceSets.integrationTest.output.classesDirs
 	}
 }
 
 configurations {
-	standaloneCompileClasspath.extendsFrom compileClasspath, clientCompileClasspath
-	standaloneRuntimeClasspath.extendsFrom runtimeClasspath, clientRuntimeClasspath
-	standalonemenuCompileClasspath.extendsFrom compileClasspath, clientCompileClasspath
-	standalonemenuRuntimeClasspath.extendsFrom runtimeClasspath, clientRuntimeClasspath
+	standaloneCompileClasspath.extendsFrom compileClasspath
+	standaloneRuntimeClasspath.extendsFrom runtimeClasspath
+	standalonemenuCompileClasspath.extendsFrom compileClasspath
+	standalonemenuRuntimeClasspath.extendsFrom runtimeClasspath
+	if (sourceSets.findByName('client') != null) {
+		standaloneCompileClasspath.extendsFrom clientCompileClasspath
+		standaloneRuntimeClasspath.extendsFrom clientRuntimeClasspath
+		standalonemenuCompileClasspath.extendsFrom clientCompileClasspath
+		standalonemenuRuntimeClasspath.extendsFrom clientRuntimeClasspath
+	}
 }
 
 loom.createRemapConfigurations(sourceSets.standalonemenu)
@@ -81,10 +88,12 @@ loom.mods {
 tasks.named('processStandaloneResources', ProcessResources).configure {
 	def minecraftVersion = project.minecraft_version
 	def javaVersion = project.java_version
+	def fabricApiModId = project.findProperty('fabric_api_mod_id')?.toString() ?: 'fabric-api'
 	inputs.property "minecraftVersion", minecraftVersion
 	inputs.property "javaVersion", javaVersion
+	inputs.property "fabricApiModId", fabricApiModId
 	filesMatching("fabric.mod.json") {
-		expand "minecraft_version": minecraftVersion, "java_version": javaVersion
+		expand "minecraft_version": minecraftVersion, "java_version": javaVersion, "fabric_api_mod_id": fabricApiModId
 	}
 }
 
@@ -92,11 +101,14 @@ tasks.named('processStandalonemenuResources', ProcessResources).configure {
 	def minecraftVersion = project.minecraft_version
 	def javaVersion = project.java_version
 	def modmenuVersion = project.modmenu_version
+	def fabricApiModId = project.findProperty('fabric_api_mod_id')?.toString() ?: 'fabric-api'
 	inputs.property "minecraftVersion", minecraftVersion
 	inputs.property "javaVersion", javaVersion
 	inputs.property "modmenuVersion", modmenuVersion
+	inputs.property "fabricApiModId", fabricApiModId
 	filesMatching("fabric.mod.json") {
-		expand "minecraft_version": minecraftVersion, "java_version": javaVersion, "modmenu_version": modmenuVersion
+		expand "minecraft_version": minecraftVersion, "java_version": javaVersion, "modmenu_version": modmenuVersion,
+				"fabric_api_mod_id": fabricApiModId
 	}
 }
 
@@ -305,7 +317,8 @@ tasks.named('runClientStandalone', JavaExec).configure {
 	description = "Runs native standalone smoke/full checks in a real Minecraft ${project.minecraft_version} client."
 	dependsOn tasks.named('prepareStandaloneServerJar')
 	dependsOn tasks.named('standaloneClasses')
-	dependsOn tasks.named('classes'), tasks.named('clientClasses')
+	dependsOn tasks.named('classes')
+	if (tasks.findByName('clientClasses') != null) dependsOn tasks.named('clientClasses')
 	systemProperty 'speedruns.test.suite', requestedGameSuite
 	systemProperty 'speedruns.test.apiPort', gameApiPort.toString()
 	systemProperty 'speedruns.test.serverAddress', serverAddress
@@ -318,6 +331,7 @@ tasks.named('runClientStandalone', JavaExec).configure {
 	systemProperty 'speedruns.test.expectedMinecraftVersion', project.minecraft_version.toString()
 	systemProperty 'speedruns.test.expectedLoaderVersion', project.loader_version.toString()
 	systemProperty 'speedruns.test.expectedFabricApiVersion', project.fabric_api_version.toString()
+	systemProperty 'speedruns.test.expectedFabricApiModId', (project.findProperty('fabric_api_mod_id') ?: 'fabric-api').toString()
 	systemProperty 'speedruns.test.expectedModMenuVersion', project.modmenu_version.toString()
 	systemProperty 'speedruns.test.expectedModVersion', project.version.toString()
 	systemProperty 'speedruns.test.minJava', project.java_version.toString()
@@ -427,7 +441,8 @@ tasks.named('runClientStandaloneMenu', JavaExec).configure {
 	group = 'verification'
 	description = 'Runs E2E-16 restart and E2E-18 Mod Menu profile in a second isolated real Minecraft process.'
 	dependsOn tasks.named('standaloneClasses'), tasks.named('standalonemenuClasses')
-	dependsOn tasks.named('classes'), tasks.named('clientClasses')
+	dependsOn tasks.named('classes')
+	if (tasks.findByName('clientClasses') != null) dependsOn tasks.named('clientClasses')
 	dependsOn tasks.named('compileIntegrationTestJava')
 	systemProperty 'speedruns.test.suite', 'menu'
 	systemProperty 'speedruns.test.apiPort', gameApiPort.toString()
@@ -441,6 +456,7 @@ tasks.named('runClientStandaloneMenu', JavaExec).configure {
 	systemProperty 'speedruns.test.expectedMinecraftVersion', project.minecraft_version.toString()
 	systemProperty 'speedruns.test.expectedLoaderVersion', project.loader_version.toString()
 	systemProperty 'speedruns.test.expectedFabricApiVersion', project.fabric_api_version.toString()
+	systemProperty 'speedruns.test.expectedFabricApiModId', (project.findProperty('fabric_api_mod_id') ?: 'fabric-api').toString()
 	systemProperty 'speedruns.test.expectedModMenuVersion', project.modmenu_version.toString()
 	systemProperty 'speedruns.test.expectedModVersion', project.version.toString()
 	systemProperty 'speedruns.test.minJava', project.java_version.toString()
@@ -468,8 +484,10 @@ tasks.named('runClientStandaloneMenu', JavaExec).configure {
 		def javaExe = runtimeJava ? new File(runtimeJava) : new File(System.getProperty('java.home'), 'bin/java.exe')
 		if (!javaExe.exists()) javaExe = new File(System.getProperty('java.home'), 'bin/java')
 		if (!javaExe.isFile()) throw new GradleException("Java executable for the seeded loopback fixture is missing: ${javaExe}")
-		def command = [javaExe.absolutePath, '--add-modules', 'jdk.httpserver',
-					   '-cp', sourceSets.integrationTest.runtimeClasspath.asPath,
+		def runtimeJavaMajor = (project.findProperty('speedruns.runtimeJavaMajor') ?: 17).toString().toInteger()
+		def command = [javaExe.absolutePath]
+		if (runtimeJavaMajor >= 9) command += ['--add-modules', 'jdk.httpserver']
+		command += ['-cp', sourceSets.integrationTest.runtimeClasspath.asPath,
 					   'com.libriumteam.speedruns_mod.integration.SeededLoopbackFixture',
 					   configFile.absolutePath,
 					   gameApiPort.toString(), ready.absolutePath]

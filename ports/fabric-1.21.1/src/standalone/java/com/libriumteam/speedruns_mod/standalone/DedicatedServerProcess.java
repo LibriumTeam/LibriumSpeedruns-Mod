@@ -7,6 +7,7 @@ import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -53,8 +54,8 @@ final class DedicatedServerProcess implements AutoCloseable {
         if (started) throw new IllegalStateException("Dedicated server already started");
         started = true;
         Files.createDirectories(logFile.getParent());
-        Path java = Path.of(System.getProperty("java.home"), "bin", "java.exe");
-        if (!Files.isRegularFile(java)) java = Path.of(System.getProperty("java.home"), "bin", "java");
+        Path java = Paths.get(System.getProperty("java.home"), "bin", "java.exe");
+        if (!Files.isRegularFile(java)) java = Paths.get(System.getProperty("java.home"), "bin", "java");
         if (!Files.isRegularFile(java)) throw new IllegalStateException("Java executable not found for dedicated server");
         ProcessBuilder builder = new ProcessBuilder(java.toString(), "-Xms256m", "-Xmx1g", "-jar", serverJar.toString(), "nogui");
         builder.directory(serverDir.toFile());
@@ -64,8 +65,9 @@ final class DedicatedServerProcess implements AutoCloseable {
         reader = new Thread(this::readOutput, "speedruns-standalone-server-reader");
         reader.setDaemon(true);
         reader.start();
-        LOGGER.info("Started official dedicated server pid={} java={} javaVersion={} jar={} directory={}",
-                process.pid(), java, System.getProperty("java.version"), serverJar.getFileName(), serverDir);
+        // Process.pid() is Java 9+; the legacy port runs this test mod through JvmDowngrader on Java 8.
+        LOGGER.info("Started official dedicated server java={} javaVersion={} jar={} directory={}",
+                java, System.getProperty("java.version"), serverJar.getFileName(), serverDir);
         appendLog("[test-harness] dedicated server java executable=" + java + " java.version=" + System.getProperty("java.version"));
     }
 

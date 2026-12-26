@@ -2,23 +2,23 @@ package com.libriumteam.speedruns_mod.standalone;
 
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import com.libriumteam.speedruns_mod.JdkHttpTransport;
+import com.libriumteam.speedruns_mod.JsonCompat;
+import com.libriumteam.speedruns_mod.LibriumApiClient;
 import com.libriumteam.speedruns_mod.client.LibriumScreen;
 import com.libriumteam.speedruns_mod.client.LibriumService;
 import com.libriumteam.speedruns_mod.client.compat.ClientCompat;
 import com.libriumteam.speedruns_mod.integration.ClientRuntime;
-import com.mojang.blaze3d.platform.InputConstants;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import net.fabricmc.loader.api.FabricLoader;
@@ -42,7 +42,7 @@ final class MenuStandaloneSuite {
         JsonObject observations = new JsonObject();
         observations.addProperty("suite", "menu");
         observations.addProperty("generatedAt", Instant.now().toString());
-        observations.addProperty("pid", ProcessHandle.current().pid());
+        observations.addProperty("pid", ClientRuntime.processId());
         observations.addProperty("gameDir", FabricPaths.gameDir().getFileName().toString());
         observations.addProperty("minecraftVersion", ClientRuntime.minecraftVersion());
         observations.addProperty("modVersion", ClientRuntime.speedrunsModVersion());
@@ -54,7 +54,7 @@ final class MenuStandaloneSuite {
         observations.add("runtime", ClientRuntime.snapshot());
         boolean completed = false;
         try {
-            ClientRuntime.writeArtifact("menu", Path.of(System.getProperty("speedruns.test.artifactDir", "build/ci/logs/metadata")));
+            ClientRuntime.writeArtifact("menu", Paths.get(System.getProperty("speedruns.test.artifactDir", "build/ci/logs/metadata")));
             evidence.check("SAFETY-LOOPBACK", "Preserved refresh-only loopback config and seeded session verified before any click", SafetyGuard::verifyMenuSession);
             h.waitForScreen(TitleScreen.class, 600);
             h.waitFor("no startup overlay", c -> !ClientCompat.hasOverlay(c), 200);
@@ -109,8 +109,8 @@ final class MenuStandaloneSuite {
             h.waitFor("restored nickname button", c -> h.findButton(c.screen, "TestRunner") != null, 200);
             h.waitTicks(2);
             h.takeScreenshot("e2e-16-restarted-linked-account");
-            observations.add("restart", audit.deepCopy());
-            h.pressKey(InputConstants.KEY_ESCAPE);
+            observations.add("restart", JsonCompat.copy(audit));
+            h.pressKey(ClientCompat.escapeKey());
             h.waitForScreen(TitleScreen.class, 200);
             h.waitTicks(2);
         });
@@ -164,7 +164,12 @@ final class MenuStandaloneSuite {
                         int rowLeft = (int) ClientHarness.invokeNoArg(list, "getRowLeft");
                         int rowWidth = (int) ClientHarness.invokeNoArg(list, "getRowWidth");
                         int rowTop = (int) ClientHarness.invokeWithArgs(list, "getRowTop", index);
-                        int rowBottom = (int) ClientHarness.invokeWithArgs(list, "getRowBottom", index);
+                        int rowBottom;
+                        try {
+                            rowBottom = (int) ClientHarness.invokeWithArgs(list, "getRowBottom", index);
+                        } catch (RuntimeException legacyList) {
+                            rowBottom = rowTop + (int) ClientHarness.readField(list, "itemHeight");
+                        }
                         double x = rowLeft + Math.min(80, Math.max(24, rowWidth / 4.0));
                         double y = rowTop + Math.max(8, (rowBottom - rowTop) / 2.0);
                         return new double[] {x, y};
@@ -235,9 +240,9 @@ final class MenuStandaloneSuite {
             modMenu.addProperty("entrypoint", "com.libriumteam.speedruns_mod.client.LibriumModMenu");
             observations.add("modMenu", modMenu);
 
-            h.pressKey(InputConstants.KEY_ESCAPE);
+            h.pressKey(ClientCompat.escapeKey());
             h.waitForScreen("ModsScreen after escape", screen -> screen.getClass().getName().equals(MODS_SCREEN), 200);
-            h.pressKey(InputConstants.KEY_ESCAPE);
+            h.pressKey(ClientCompat.escapeKey());
             h.waitForScreen(TitleScreen.class, 200);
             h.waitTicks(2);
         });
@@ -284,19 +289,18 @@ final class MenuStandaloneSuite {
     }
 
     private static JsonObject fetchAudit(int apiPort) throws Exception {
-        HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(5)).build();
-        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + apiPort + "/__modci/audit"))
-                .timeout(Duration.ofSeconds(5)).GET().build();
-        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        require(response.statusCode() == 200, "fixture audit endpoint failed: HTTP " + response.statusCode());
-        JsonObject root = JsonParser.parseString(response.body()).getAsJsonObject();
+        LibriumApiClient.Response response = new JdkHttpTransport().send(new LibriumApiClient.Request(
+                "GET", URI.create("http://127.0.0.1:" + apiPort + "/__modci/audit"),
+                Collections.<String, String>emptyMap(), null, Duration.ofSeconds(5)));
+        require(response.status() == 200, "fixture audit endpoint failed: HTTP " + response.status());
+        JsonObject root = JsonCompat.parse(response.body()).getAsJsonObject();
         require(root.has("success") && root.get("success").getAsBoolean() && root.has("data"), "fixture audit envelope is invalid");
         return root.getAsJsonObject("data");
     }
 
     private static void writeObservations(JsonObject observations) {
         try {
-            Path artifact = Path.of(System.getProperty("speedruns.test.artifactDir", "build/ci/logs/metadata"))
+            Path artifact = Paths.get(System.getProperty("speedruns.test.artifactDir", "build/ci/logs/metadata"))
                     .resolve("restart-menu-observations.json");
             Files.createDirectories(artifact.getParent());
             Files.writeString(artifact, new GsonBuilder().setPrettyPrinting().create().toJson(observations), StandardCharsets.UTF_8);
