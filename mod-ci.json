@@ -67,7 +67,11 @@
     "clientCompat1132Test",
     "clientCompat1205Test",
     "clientCompat263Test",
-    "clientCompatErasTest"
+    "clientCompatErasTest",
+    "clientCompat263Vfp1515Test",
+    "clientCompat263Vfp1515DiamondTest",
+    "clientCompat263Vfp1515LegacyTest",
+    "clientCompatProxyTest"
   ],
   "timeouts": {
     "taskSeconds": 600,
@@ -158,6 +162,66 @@
       "tasks": [
         "assemble",
         "clientCompatErasTest"
+      ],
+      "versions": [
+        "26.4.1"
+      ],
+      "requiresGraphics": true
+    },
+    "COMPAT-263-VFP": {
+      "name": "Minecraft 26.3 + Fabric 0.20.1 + ViaFabricPlus 5.1.5 -> official vanilla 1.8.8 diamond and legacy grass",
+      "modes": [
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "assemble",
+        "clientCompat263Vfp1515Test"
+      ],
+      "versions": [
+        "26.3"
+      ],
+      "requiresGraphics": true
+    },
+    "COMPAT-263-VFP-DIAMOND": {
+      "name": "Minecraft 26.3 + ViaFabricPlus 5.1.5 -> official vanilla 1.8.8 diamond E2E",
+      "modes": [
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "assemble",
+        "clientCompat263Vfp1515DiamondTest"
+      ],
+      "versions": [
+        "26.3"
+      ],
+      "requiresGraphics": true
+    },
+    "COMPAT-263-VFP-LEGACY": {
+      "name": "Minecraft 26.3 + ViaFabricPlus 5.1.5 -> official vanilla 1.8.8 legacy grass E2E",
+      "modes": [
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "assemble",
+        "clientCompat263Vfp1515LegacyTest"
+      ],
+      "versions": [
+        "26.3"
+      ],
+      "requiresGraphics": true
+    },
+    "COMPAT-PROXY-1888": {
+      "name": "Minecraft 26.4.1 without VFP -> standalone ViaProxy 3.5.1 -> official vanilla 1.8.8 kick/reconnect E2E",
+      "modes": [
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "assemble",
+        "clientCompatProxyTest"
       ],
       "versions": [
         "26.4.1"

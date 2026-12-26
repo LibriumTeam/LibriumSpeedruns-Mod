@@ -63,6 +63,30 @@
 - Правило клиентской идентичности: только для стабильных каталожных версий `1.8…1.12` (включая патчи, без snapshot/pre-release) `minecraft:grass` отображается в `minecraft:grass_block`; backend `targetId`/finish JSON не переписываются. Пустая/невалидная/неизвестная версия и `1.13+` алиас не применяют; диоритовая плита, diamond, `short_grass`/air/неизвестные id не подменяют цель.
 - VFP 5.2.2 SHA-256 `2b31db83c5768d4ece66dd920d00e7c127ca1d1bb3a7d3ffe729def3b7647d7b`; vanilla 1.8.8 server SHA-1 `5fafba3f58c40dc51b5c3ca72a98f62dfdae1db7` (SHA-256 `39aef720dc5309476f56f2e96a516f3dd3041bbbf442cbfd47d63acbd06af31e`).
 
+### Маршруты 26.3 + VFP 5.1.5 и 26.4.1 + ViaProxy 3.5.1
+
+- **26.3 + ViaFabricPlus 5.1.5 → официальный vanilla 1.8.8**: клиент Minecraft `26.3`, Fabric Loader `0.20.1`, Fabric API `0.166.0+26.3`, runtime-only ViaFabricPlus `5.1.5` (client-only; published для 26.3; `ViaFabricPlus-5.1.5.jar`, SHA-256 `a7806768a98ac86ffd573b21d5f04be19da4beb8a17b44b0bbf3e6c61f80d9a6`, URL `https://cdn.modrinth.com/data/rIC2XJV4/versions/ddMWr0Wr/ViaFabricPlus-5.1.5.jar`, метаданные `control-jars/viafabricplus-5.1.5.json`). Публичный API VFP выбирает `ProtocolVersion.v1_8` (protocol 47); сценарий diamond проверяет карточку/ID/иконку, вход в мир 1.8.8, посторонний `stone 1 3` → diorite без finish и один finish diamond; legacy grass 2:0 также проверяется на 26.3. Команды:
+
+```powershell
+.\test.ps1 -Project '<path-to-speedruns-release>' -Mode standard -Version 26.3 -Scenario COMPAT-263-VFP
+.\test.ps1 -Project '<path-to-speedruns-release>' -Mode standard -Version 26.3 -Scenario COMPAT-263-VFP-DIAMOND
+.\test.ps1 -Project '<path-to-speedruns-release>' -Mode standard -Version 26.3 -Scenario COMPAT-263-VFP-LEGACY
+# Gradle напрямую: clientCompat263Vfp1515DiamondTest, clientCompat263Vfp1515LegacyTest, clientCompat263Vfp1515Test
+```
+
+- **26.4.1 без ViaFabricPlus → standalone ViaProxy 3.5.1 → official vanilla 1.8.8**: клиент Minecraft `26.4.1`, Fabric Loader `0.20.1`, Fabric API `0.170.1+26.4.1`, без VFP на classpath; ViaProxy `3.5.1` (`ViaProxy-3.5.1.jar`, SHA-256 `d2e5a69bea90e3b5d9e1c8be182070f9af22b008d1ba2ddae998bd3961be660c`, URL `https://github.com/ViaVersion/ViaProxy/releases/download/v3.5.1/ViaProxy-3.5.1.jar`, метаданные `control-jars/viaproxy-3.5.1.json`) запускается отдельным процессом на loopback:
+
+```powershell
+java -jar ViaProxy-3.5.1.jar cli --bind-address 127.0.0.1:<proxyPort> `
+  --backend-address 127.0.0.1:<backendPort> --backend-version 1.8.8 --auth-method NONE
+.\test.ps1 -Project '<path-to-speedruns-release>' -Mode standard -Version 26.4.1 -Scenario COMPAT-PROXY-1888
+```
+
+  Клиент подключается только к `127.0.0.1:<proxyPort>`; backend слушает `127.0.0.1:<backendPort>`; `--auth-method NONE` и `online-mode=false` используются только для изолированной fixture, реальные аккаунты не применяются; флаги подавления ошибок пакетов (`suppress-packet-errors`/`ignore-protocol-translation-errors`) не включаются. Сценарий проверяет адрес подключения, join на backend в лог 1.8.8, отсутствие VFP, server-side `kick`, ровно одну pause с тем же runId, повторный вход через Librium UI, продолжение того же забега, отсутствие finish от `dirt` и один finish diamond с отсутствием повторов.
+
+- **Модовые серверы**: существующий Standard (`FLOW-06`, `GAME-04`) уже подтверждает нативный Fabric server mixin `ExampleMixin` (`MinecraftServer.loadLevel` → `MixinProbe.markServerLoad`, проверка `MixinProbe.serverLoadObserved()` в `SpeedrunsClientGameTest`). Подходящей уже доступной fixture с обязательным серверным модом/каналом в репозитории нет, поэтому отдельный modpack не создавался; vanilla ViaFabricPlus/ViaProxy не заменяет серверный мод или modded channel, для такой пары потребуется отдельная fixture с одинаковым модом/каналом на клиенте и сервере и фиксация границ модпака.
+- **Известное ограничение VFP 5.2.2**: независимый чистый 1.8.8 VFP-прогон один раз оборвался в `forceSendKeepAlive` с отсутствующим outbound pipeline (повтор 24/24; артефакты `03-grass/codex-clean`). Положительный ViaProxy-маршрут является независимой альтернативной конфигурацией и не объявляет эту причину устранённой.
+
 ## Модульные и контрактные тесты — 138
 
 `src/test/java`, JUnit Jupiter 5.13.4. Каждый ID из ТЗ — отдельный JUnit-тест или параметризованный набор с tag для `-Scenario`.

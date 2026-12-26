@@ -160,7 +160,8 @@ loom.runs.create("clientGameTestMenu") { run ->
 // dedicated run directories and unique loopback ports; only VFP profiles get ViaFabricPlus
 // appended to their client test classpath. Ordinary Standard/Full runs never load VFP.
 def compat1888Runs = ['clientCompat1888Direct', 'clientCompat1888Vfp', 'clientCompat1888Legacy',
-                       'clientCompat1132', 'clientCompat1205', 'clientCompat263']
+                       'clientCompat1132', 'clientCompat1205', 'clientCompat263',
+                       'clientCompat263Vfp1515Diamond', 'clientCompat263Vfp1515Legacy', 'clientCompatProxy']
 compat1888Runs.each { runName ->
     loom.runs.create(runName) { run ->
         run.inherit(loom.runs.getByName("clientGameTest"))
@@ -645,6 +646,72 @@ def prepareCompatEraArtifacts = tasks.register('prepareCompatEraArtifacts') {
     }
 }
 
+// 26.3 client route uses the published ViaFabricPlus 5.1.5 build for 26.3; the 26.4.1 client
+// route uses standalone ViaProxy 3.5.1 without VFP. Both are opt-in test-only profiles.
+def compatVfp1515MetaFile = new File(compatControlDir, 'viafabricplus-5.1.5.json')
+def compatVfp1515Meta = [version: '5.1.5',
+        url: 'https://cdn.modrinth.com/data/rIC2XJV4/versions/ddMWr0Wr/ViaFabricPlus-5.1.5.jar',
+        sha256: 'a7806768a98ac86ffd573b21d5f04be19da4beb8a17b44b0bbf3e6c61f80d9a6',
+        size: 10483979L, file: 'ViaFabricPlus-5.1.5.jar']
+if (compatVfp1515MetaFile.isFile()) {
+    try {
+        def meta = new groovy.json.JsonSlurper().parse(compatVfp1515MetaFile)
+        compatVfp1515Meta = [version: meta.Version.toString(), url: meta.Url.toString(),
+                             sha256: meta.Sha256.toString().toLowerCase(),
+                             size: ((Number) meta.Size).longValue(), file: meta.File.toString()]
+    } catch (Exception ignored) { }
+}
+def compatFileOrCache = { File supplied ->
+    return supplied.exists() ? supplied : new File(compatControlCacheDir, supplied.name)
+}
+def compatVfp1515Jar = compatFileOrCache.call(new File(compatControlDir, compatVfp1515Meta.file))
+def compatViaProxyMetaFile = new File(compatControlDir, 'viaproxy-3.5.1.json')
+def compatViaProxyMeta = [version: '3.5.1',
+        url: 'https://github.com/ViaVersion/ViaProxy/releases/download/v3.5.1/ViaProxy-3.5.1.jar',
+        sha256: 'd2e5a69bea90e3b5d9e1c8be182070f9af22b008d1ba2ddae998bd3961be660c',
+        size: 52766347L, file: 'ViaProxy-3.5.1.jar']
+if (compatViaProxyMetaFile.isFile()) {
+    try {
+        def meta = new groovy.json.JsonSlurper().parse(compatViaProxyMetaFile)
+        compatViaProxyMeta = [version: meta.Version.toString(), url: meta.Url.toString(),
+                              sha256: meta.Sha256.toString().toLowerCase(),
+                              size: ((Number) meta.Size).longValue(), file: meta.File.toString()]
+    } catch (Exception ignored) { }
+}
+def compatViaProxyJar = compatFileOrCache.call(new File(compatControlDir, compatViaProxyMeta.file))
+def prepareCompat263VfpArtifacts = tasks.register('prepareCompat263VfpArtifacts') {
+    group = 'verification'
+    description = 'Verifies published ViaFabricPlus 5.1.5 and official vanilla 1.8.8 server jars.'
+    outputs.upToDateWhen { false }
+    doLast {
+        if (!compatVfp1515MetaFile.isFile()) {
+            throw new GradleException("ViaFabricPlus 5.1.5 metadata not found: ${compatVfp1515MetaFile.absolutePath}")
+        }
+        def meta = new groovy.json.JsonSlurper().parse(compatVfp1515MetaFile)
+        def jar = compatFileOrCache.call(new File(compatControlDir, meta.File.toString()))
+        compat1888EnsureArtifact(jar, meta.Url.toString(),
+                [size: ((Number) meta.Size).longValue(), sha256: meta.Sha256.toString().toLowerCase()])
+        compat1888EnsureArtifact(compat1888ServerJar, compat1888ServerUrl,
+                [size: compat1888ServerSize, sha1: compat1888ServerSha1, sha256: compat1888ServerSha256])
+    }
+}
+def prepareCompatProxyArtifacts = tasks.register('prepareCompatProxyArtifacts') {
+    group = 'verification'
+    description = 'Verifies ViaProxy 3.5.1 and official vanilla 1.8.8 server jars.'
+    outputs.upToDateWhen { false }
+    doLast {
+        if (!compatViaProxyMetaFile.isFile()) {
+            throw new GradleException("ViaProxy 3.5.1 metadata not found: ${compatViaProxyMetaFile.absolutePath}")
+        }
+        def meta = new groovy.json.JsonSlurper().parse(compatViaProxyMetaFile)
+        def jar = compatFileOrCache.call(new File(compatControlDir, meta.File.toString()))
+        compat1888EnsureArtifact(jar, meta.Url.toString(),
+                [size: ((Number) meta.Size).longValue(), sha256: meta.Sha256.toString().toLowerCase()])
+        compat1888EnsureArtifact(compat1888ServerJar, compat1888ServerUrl,
+                [size: compat1888ServerSize, sha1: compat1888ServerSha1, sha256: compat1888ServerSha256])
+    }
+}
+
 def compat1888LoopbackPort = {
     def socket = new java.net.ServerSocket(0, 1, java.net.InetAddress.getByName('127.0.0.1'))
     try { return socket.getLocalPort() } finally { socket.close() }
@@ -656,9 +723,13 @@ def compat1888Profiles = [
         [key: 'legacy', runName: 'clientCompat1888Legacy', testTask: 'clientCompat1888LegacyTest', mode: 'legacy-grass', suite: 'compat1888-legacy-grass', vfp: true, junit: 'clientCompat1888Legacy', title: 'legacy grass 2:0 target normalization', serverVersion: '1.8.8', serverJar: compat1888ServerJar, serverSha1: compat1888ServerSha1, serverSha256: compat1888ServerSha256, prepareTask: prepareCompat1888Artifacts, vfpProtocolField: 'v1_8', expectedVfpProtocol: 47],
         [key: '1132', runName: 'clientCompat1132', testTask: 'clientCompat1132Test', mode: 'era', suite: 'compat1132', vfp: true, junit: 'clientCompat1132', title: 'vanilla 1.13.2 VFP E2E', serverVersion: '1.13.2', serverJar: compatServerJarFor('1.13.2', compat1888ServerJar), serverSha1: compatManifestVersions['1.13.2']?.ServerSha1?.toString() ?: '', serverSha256: '', prepareTask: prepareCompatEraArtifacts, vfpProtocolField: 'v1_13_2', expectedVfpProtocol: 404, serverJava: compatEraServerJava(8), targetId: 'minecraft:diamond', targetName: 'Алмаз', unrelatedItemId: 'minecraft:dirt'],
         [key: '1205', runName: 'clientCompat1205', testTask: 'clientCompat1205Test', mode: 'era', suite: 'compat1205', vfp: true, junit: 'clientCompat1205', title: 'vanilla 1.20.5 VFP E2E', serverVersion: '1.20.5', serverJar: compatServerJarFor('1.20.5', compat1888ServerJar), serverSha1: compatManifestVersions['1.20.5']?.ServerSha1?.toString() ?: '', serverSha256: '', prepareTask: prepareCompatEraArtifacts, vfpProtocolField: 'v1_20_5', expectedVfpProtocol: 766, serverJava: compatEraServerJava(21), targetId: 'minecraft:diamond_sword', targetName: 'Алмазный меч', unrelatedItemId: 'minecraft:dirt'],
-        [key: '263', runName: 'clientCompat263', testTask: 'clientCompat263Test', mode: 'era', suite: 'compat263', vfp: true, junit: 'clientCompat263', title: 'vanilla 26.3 VFP E2E', serverVersion: '26.3', serverJar: compatServerJarFor('26.3', compat1888ServerJar), serverSha1: compatManifestVersions['26.3']?.ServerSha1?.toString() ?: '', serverSha256: '', prepareTask: prepareCompatEraArtifacts, vfpProtocolField: 'v26_3', expectedVfpProtocol: 777, serverJava: compatEraServerJava(25), targetId: 'minecraft:diamond_pickaxe', targetName: 'Алмазная кирка', unrelatedItemId: 'minecraft:dirt']
+        [key: '263', runName: 'clientCompat263', testTask: 'clientCompat263Test', mode: 'era', suite: 'compat263', vfp: true, junit: 'clientCompat263', title: 'vanilla 26.3 VFP E2E', serverVersion: '26.3', serverJar: compatServerJarFor('26.3', compat1888ServerJar), serverSha1: compatManifestVersions['26.3']?.ServerSha1?.toString() ?: '', serverSha256: '', prepareTask: prepareCompatEraArtifacts, vfpProtocolField: 'v26_3', expectedVfpProtocol: 777, serverJava: compatEraServerJava(25), targetId: 'minecraft:diamond_pickaxe', targetName: 'Алмазная кирка', unrelatedItemId: 'minecraft:dirt'],
+        [key: '263vfp1515diamond', runName: 'clientCompat263Vfp1515Diamond', testTask: 'clientCompat263Vfp1515DiamondTest', mode: 'vfp', suite: 'compat263-vfp1515-diamond', vfp: true, junit: 'clientCompat263Vfp1515Diamond', title: '26.3 + ViaFabricPlus 5.1.5 diamond E2E', serverVersion: '1.8.8', serverJar: compat1888ServerJar, serverSha1: compat1888ServerSha1, serverSha256: compat1888ServerSha256, prepareTask: prepareCompat263VfpArtifacts, vfpProtocolField: 'v1_8', expectedVfpProtocol: 47, vfpVersion: '5.1.5', vfpSha256: compatVfp1515Meta.sha256, vfpJar: compatVfp1515Jar, onlyMinecraft: '26.3'],
+        [key: '263vfp1515legacy', runName: 'clientCompat263Vfp1515Legacy', testTask: 'clientCompat263Vfp1515LegacyTest', mode: 'legacy-grass', suite: 'compat263-vfp1515-legacy', vfp: true, junit: 'clientCompat263Vfp1515Legacy', title: '26.3 + ViaFabricPlus 5.1.5 legacy grass normalization', serverVersion: '1.8.8', serverJar: compat1888ServerJar, serverSha1: compat1888ServerSha1, serverSha256: compat1888ServerSha256, prepareTask: prepareCompat263VfpArtifacts, vfpProtocolField: 'v1_8', expectedVfpProtocol: 47, vfpVersion: '5.1.5', vfpSha256: compatVfp1515Meta.sha256, vfpJar: compatVfp1515Jar, onlyMinecraft: '26.3'],
+        [key: 'proxy', runName: 'clientCompatProxy', testTask: 'clientCompatProxyTest', mode: 'proxy', suite: 'compatproxy-1888', vfp: false, junit: 'clientCompatProxy', title: 'ViaProxy 3.5.1 -> vanilla 1.8.8 reconnect E2E', serverVersion: '1.8.8', serverJar: compat1888ServerJar, serverSha1: compat1888ServerSha1, serverSha256: compat1888ServerSha256, prepareTask: prepareCompatProxyArtifacts, onlyMinecraft: '26.4.1', viaProxyVersion: '3.5.1', viaProxySha256: compatViaProxyMeta.sha256, viaProxyJar: compatViaProxyJar, targetId: 'minecraft:diamond', targetName: 'Алмаз', unrelatedItemId: 'minecraft:dirt']
 ]
 compat1888Profiles.each { profile ->
+    if (profile.onlyMinecraft != null && profile.onlyMinecraft != project.minecraft_version.toString()) return
     def runTaskName = 'run' + profile.runName.substring(0, 1).toUpperCase() + profile.runName.substring(1)
     def runDir = layout.buildDirectory.dir("run/${project.minecraft_version}/${profile.runName}").get().asFile
     def metadataDir = layout.buildDirectory.dir("run/${project.minecraft_version}/client-metadata-compat1888/${profile.key}").get().asFile
@@ -680,9 +751,12 @@ compat1888Profiles.each { profile ->
         systemProperty 'speedruns.test.expectedLoaderVersion', project.loader_version.toString()
         systemProperty 'speedruns.test.expectedFabricApiVersion', project.fabric_api_version.toString()
         systemProperty 'speedruns.test.expectedModMenuVersion', project.modmenu_version.toString()
+        def profileVfpVersion = profile.vfpVersion ?: compat1888VfpVersion
+        def profileVfpSha256 = profile.vfpSha256 ?: compat1888VfpSha256
+        def profileVfpJar = profile.vfpJar != null ? (profile.vfpJar as File) : compat1888VfpJar
         systemProperty 'speedruns.test.expectedModVersion', project.version.toString()
-        systemProperty 'speedruns.test.expectedVfpVersion', compat1888VfpVersion
-        systemProperty 'speedruns.test.expectedVfpSha256', compat1888VfpSha256
+        systemProperty 'speedruns.test.expectedVfpVersion', profileVfpVersion
+        systemProperty 'speedruns.test.expectedVfpSha256', profileVfpSha256
         systemProperty 'speedruns.test.legacyServerVersion', profile.serverVersion
         systemProperty 'speedruns.test.legacyServerJar', (profile.serverJar as File).absolutePath
         systemProperty 'speedruns.test.legacyServerSha1', profile.serverSha1 ?: ''
@@ -692,14 +766,19 @@ compat1888Profiles.each { profile ->
         if (profile.serverJava != null) {
             systemProperty 'speedruns.test.legacyServerJava', profile.serverJava.java
         }
-        if (profile.mode == 'era') {
+        if (profile.targetId != null) {
             systemProperty 'speedruns.test.targetId', profile.targetId
             systemProperty 'speedruns.test.targetName', profile.targetName
             systemProperty 'speedruns.test.unrelatedItemId', profile.unrelatedItemId
         }
+        if (profile.viaProxyJar != null) {
+            systemProperty 'speedruns.test.viaProxyJar', (profile.viaProxyJar as File).absolutePath
+            systemProperty 'speedruns.test.viaProxyVersion', profile.viaProxyVersion ?: ''
+            systemProperty 'speedruns.test.viaProxySha256', profile.viaProxySha256 ?: ''
+        }
         if (profile.vfp) {
-            classpath += files(compat1888VfpJar)
-            systemProperty 'speedruns.test.viaFabricPlusJar', compat1888VfpJar.absolutePath
+            classpath += files(profileVfpJar)
+            systemProperty 'speedruns.test.viaFabricPlusJar', profileVfpJar.absolutePath
         }
         outputs.upToDateWhen { false }
         doFirst {
@@ -712,6 +791,12 @@ compat1888Profiles.each { profile ->
             def apiPort = compat1888LoopbackPort.call()
             def legacyPort = compat1888LoopbackPort.call()
             if (apiPort == legacyPort) legacyPort = compat1888LoopbackPort.call()
+            def proxyPort = null
+            if (profile.mode == 'proxy') {
+                proxyPort = compat1888LoopbackPort.call()
+                while (proxyPort == apiPort || proxyPort == legacyPort) proxyPort = compat1888LoopbackPort.call()
+                systemProperty 'speedruns.test.proxyPort', proxyPort.toString()
+            }
             systemProperty 'speedruns.test.apiPort', apiPort.toString()
             systemProperty 'speedruns.test.legacyPort', legacyPort.toString()
             def configDir = new File(runDir, 'config')
@@ -722,9 +807,9 @@ compat1888Profiles.each { profile ->
                     refreshToken: ""
             ])
             new File(configDir, 'librium-speedruns-state.json').delete()
-            new File(metadataDir, 'ports.json').text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
-                    apiPort: apiPort, legacyServerPort: legacyPort, loopbackOnly: true
-            ]))
+            def portInfo = [apiPort: apiPort, legacyServerPort: legacyPort, loopbackOnly: true]
+            if (proxyPort != null) portInfo.proxyPort = proxyPort
+            new File(metadataDir, 'ports.json').text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(portInfo))
         }
     }
     def stageTaskName = 'stageCompat1888' + profile.key.substring(0, 1).toUpperCase() + profile.key.substring(1) + 'Results'
@@ -759,9 +844,12 @@ compat1888Profiles.each { profile ->
                     legacyServerJarSha1: profile.serverSha1 ?: '',
                     serverJava: profile.serverJava != null ? profile.serverJava.java : '',
                     targetId: profile.targetId ?: '',
-                    viaFabricPlusVersion: profile.vfp ? compat1888VfpVersion : '',
-                    viaFabricPlusSha256: profile.vfp ? compat1888VfpSha256 : '',
+                    viaFabricPlusVersion: profile.vfp ? (profile.vfpVersion ?: compat1888VfpVersion) : '',
+                    viaFabricPlusSha256: profile.vfp ? (profile.vfpSha256 ?: compat1888VfpSha256) : '',
                     viaFabricPlusRuntimeTestOnly: profile.vfp,
+                    viaProxyVersion: profile.viaProxyVersion ?: '',
+                    viaProxySha256: profile.viaProxySha256 ?: '',
+                    viaProxyRuntimeTestOnly: profile.mode == 'proxy',
                     javaVersion: System.getProperty('java.version'),
                     runDirectory: "build/run/${project.minecraft_version}/${profile.runName}",
                     productionApiAllowed: false,
@@ -802,6 +890,16 @@ tasks.register('clientCompatErasTest') {
     dependsOn tasks.named('clientCompat1132Test')
     dependsOn tasks.named('clientCompat1205Test')
     dependsOn tasks.named('clientCompat263Test')
+}
+if (tasks.findByName('clientCompat263Vfp1515DiamondTest') != null) {
+    tasks.register('clientCompat263Vfp1515Test') {
+        group = 'verification'
+        description = 'Runs Minecraft 26.3 + ViaFabricPlus 5.1.5 -> vanilla 1.8.8 diamond and legacy grass profiles sequentially.'
+        dependsOn tasks.named('clientCompat263Vfp1515DiamondTest')
+        dependsOn tasks.named('clientCompat263Vfp1515LegacyTest')
+    }
+    tasks.named('clientCompat263Vfp1515LegacyTest').configure { mustRunAfter tasks.named('clientCompat263Vfp1515DiamondTest') }
+    tasks.named('runClientCompat263Vfp1515Legacy').configure { mustRunAfter tasks.named('runClientCompat263Vfp1515Diamond') }
 }
 
 // configure the maven publication

@@ -1,6 +1,7 @@
 package com.libriumteam.speedruns_mod.gametest;
 
 import static com.libriumteam.speedruns_mod.gametest.SpeedrunsClientGameTest.assertEqualsCount;
+import static com.libriumteam.speedruns_mod.gametest.SpeedrunsClientGameTest.click;
 import static com.libriumteam.speedruns_mod.gametest.SpeedrunsClientGameTest.clickLabel;
 import static com.libriumteam.speedruns_mod.gametest.SpeedrunsClientGameTest.eventCalls;
 import static com.libriumteam.speedruns_mod.gametest.SpeedrunsClientGameTest.findButton;
@@ -14,6 +15,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.libriumteam.speedruns_mod.client.LibriumScreen;
 import com.libriumteam.speedruns_mod.client.LibriumService;
 import com.libriumteam.speedruns_mod.client.RunScreen;
 import com.libriumteam.speedruns_mod.client.TargetItem;
@@ -46,6 +48,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Item;
@@ -69,19 +72,27 @@ public final class Compat1888GameTest implements FabricClientGameTest {
         boolean expectVfp = Boolean.parseBoolean(System.getProperty("speedruns.test.compatVfpExpected", "false"));
         int apiPort = Integer.parseInt(System.getProperty("speedruns.test.apiPort", "0"));
         int legacyPort = Integer.parseInt(System.getProperty("speedruns.test.legacyPort", "0"));
-        String address = "127.0.0.1:" + legacyPort;
         Path artifactDir = Path.of(System.getProperty("speedruns.test.artifactDir", "build/ci/client-metadata"));
         Path legacyServerJar = Path.of(System.getProperty("speedruns.test.legacyServerJar", ""));
         String serverVersion = System.getProperty("speedruns.test.legacyServerVersion", "1.8.8");
         String protocolField = System.getProperty("speedruns.test.vfpProtocolField", "v1_8");
         int expectedProtocol = Integer.parseInt(System.getProperty("speedruns.test.expectedVfpProtocol", "47"));
+        String expectedVfpVersion = System.getProperty("speedruns.test.expectedVfpVersion", "5.2.2");
         String serverJavaProperty = System.getProperty("speedruns.test.legacyServerJava", "");
         Path serverJava = serverJavaProperty.isBlank() ? defaultJavaExecutable() : Path.of(serverJavaProperty);
+        boolean proxyMode = "proxy".equals(mode);
+        int proxyPort = Integer.parseInt(System.getProperty("speedruns.test.proxyPort", "0"));
+        Path viaProxyJar = Path.of(System.getProperty("speedruns.test.viaProxyJar", ""));
+        String viaProxyVersion = System.getProperty("speedruns.test.viaProxyVersion", "");
+        String viaProxySha256 = System.getProperty("speedruns.test.viaProxySha256", "");
+        String address = "127.0.0.1:" + (proxyMode ? proxyPort : legacyPort);
         GameEvidence evidence = new GameEvidence(suite);
         JsonObject observations = new JsonObject();
         List<String> screenshotNames = new ArrayList<>();
         OfficialVanillaServer legacyServer = new OfficialVanillaServer(legacyServerJar, legacyPort,
                 Path.of(FabricLoader.getInstance().getGameDir().toString(), "legacy-server"), serverVersion, serverJava);
+        final ViaProxyProcess viaProxy = proxyMode ? new ViaProxyProcess(viaProxyJar, proxyPort, legacyPort,
+                serverVersion, Path.of(FabricLoader.getInstance().getGameDir().toString(), "viaproxy")) : null;
         LocalLibriumBackend api = null;
         Throwable failure = null;
         try {
@@ -98,7 +109,17 @@ public final class Compat1888GameTest implements FabricClientGameTest {
             observations.addProperty("javaVersion", System.getProperty("java.version"));
             observations.addProperty("apiPort", apiPort);
             observations.addProperty("legacyServerPort", legacyPort);
-            observations.addProperty("legacyServerAddress", address);
+            observations.addProperty("legacyServerAddress", "127.0.0.1:" + legacyPort);
+            observations.addProperty("connectAddress", address);
+            observations.addProperty("proxyMode", proxyMode);
+            if (proxyMode) {
+                observations.addProperty("proxyPort", proxyPort);
+                observations.addProperty("proxyFrontendAddress", address);
+                observations.addProperty("proxyBackendAddress", "127.0.0.1:" + legacyPort);
+                observations.addProperty("viaProxyVersion", viaProxyVersion);
+                observations.addProperty("viaProxySha256", viaProxySha256);
+                observations.addProperty("viaProxyJar", viaProxyJar.toString());
+            }
             observations.addProperty("serverVersion", serverVersion);
             observations.addProperty("serverJava", serverJava.toString());
             observations.addProperty("legacyServerJar", legacyServerJar.toString());
@@ -106,6 +127,7 @@ public final class Compat1888GameTest implements FabricClientGameTest {
             observations.addProperty("legacyServerJarSha256", System.getProperty("speedruns.test.legacyServerSha256", ""));
             observations.addProperty("vfpProtocolField", protocolField);
             observations.addProperty("expectedVfpProtocol", expectedProtocol);
+            observations.addProperty("expectedVfpVersion", expectedVfpVersion);
             observations.addProperty("vfpExpected", expectVfp);
             observations.addProperty("vfpLoaded", FabricLoader.getInstance().isModLoaded("viafabricplus"));
             observations.addProperty("vfpVersion", ClientRuntime.optionalModVersion("viafabricplus"));
@@ -119,9 +141,15 @@ public final class Compat1888GameTest implements FabricClientGameTest {
             context.waitTicks(10);
 
             final JsonObject obs = observations;
-            evidence.check("COMPAT1888-RUNTIME", "Isolated 26.4.1/Fabric 0.20.1 runtime uses only loopback config and expected VFP presence", () -> {
+            evidence.check("COMPAT1888-RUNTIME", "Isolated " + ClientRuntime.minecraftVersion()
+                    + "/Fabric 0.20.1 runtime uses only loopback config and expected VFP presence", () -> {
                 ClientRuntime.requireExpectedRuntime(false);
                 require(apiPort > 0 && legacyPort > 0 && apiPort != legacyPort, "compat1888 requires two unique loopback ports");
+                if (proxyMode) {
+                    require(proxyPort > 0 && proxyPort != apiPort && proxyPort != legacyPort,
+                            "proxy route requires a third unique loopback frontend port");
+                    require(Files.isRegularFile(viaProxyJar), "verified ViaProxy jar is missing: " + viaProxyJar);
+                }
                 require(legacyServerJar.toFile().isFile(), "verified vanilla " + serverVersion + " server jar is missing: " + legacyServerJar);
                 require(serverJava.toFile().isFile(), "configured vanilla server Java executable is missing: " + serverJava);
                 Path config = FabricLoader.getInstance().getConfigDir().resolve("librium-speedruns.json");
@@ -134,9 +162,10 @@ public final class Compat1888GameTest implements FabricClientGameTest {
                 boolean loaded = FabricLoader.getInstance().isModLoaded("viafabricplus");
                 require(loaded == expectVfp, "VFP presence mismatch: loaded=" + loaded + " expected=" + expectVfp);
                 if (expectVfp) {
-                    String expectedVersion = System.getProperty("speedruns.test.expectedVfpVersion", "5.2.2");
-                    require(expectedVersion.equals(ClientRuntime.optionalModVersion("viafabricplus")),
+                    require(expectedVfpVersion.equals(ClientRuntime.optionalModVersion("viafabricplus")),
                             "unexpected VFP version: " + ClientRuntime.optionalModVersion("viafabricplus"));
+                } else {
+                    require(!loaded, "ViaFabricPlus must not be loaded in the direct/proxy route");
                 }
                 obs.add("runtime", ClientRuntime.snapshot());
                 obs.addProperty("isolatedConfigLoopback", true);
@@ -172,6 +201,15 @@ public final class Compat1888GameTest implements FabricClientGameTest {
                 obs.add("serverStartupLines", legacyServer.startupLines());
             });
 
+            if (proxyMode) {
+                evidence.check("COMPAT-PROXY-START", "Standalone ViaProxy " + viaProxyVersion + " starts on loopback frontend "
+                        + address + " -> backend 127.0.0.1:" + legacyPort, () -> {
+                    viaProxy.start();
+                    obs.add("viaProxy", viaProxy.observations());
+                    obs.addProperty("proxyStarted", true);
+                });
+            }
+
             api = new LocalLibriumBackend(20, apiPort, ClientRuntime.minecraftVersion());
             final LocalLibriumBackend backend = api;
             obs.addProperty("api", backend.baseUrl());
@@ -200,6 +238,8 @@ public final class Compat1888GameTest implements FabricClientGameTest {
                 runLegacyGrass(context, evidence, backend, service, legacyServer, address, observations, screenshotNames);
             } else if ("era".equals(mode)) {
                 runEra(context, evidence, backend, service, legacyServer, address, observations, screenshotNames);
+            } else if ("proxy".equals(mode)) {
+                runProxy(context, evidence, backend, service, legacyServer, viaProxy, address, observations, screenshotNames);
             } else {
                 throw new IllegalArgumentException("Unknown compat1888 mode: " + mode);
             }
@@ -226,6 +266,20 @@ public final class Compat1888GameTest implements FabricClientGameTest {
                 context.waitForScreen(TitleScreen.class);
             } catch (Throwable cleanupScreen) {
                 observations.addProperty("cleanupScreenNote", String.valueOf(cleanupScreen));
+            }
+            if (viaProxy != null) {
+                try {
+                    viaProxy.stop();
+                    Path copiedProxyLog = artifactDir.resolve("viaproxy-console-" + suite + ".log");
+                    if (viaProxy.logFile != null && Files.isRegularFile(viaProxy.logFile)) {
+                        Files.copy(viaProxy.logFile, copiedProxyLog, StandardCopyOption.REPLACE_EXISTING);
+                        observations.addProperty("viaProxyLog", copiedProxyLog.getFileName().toString());
+                    }
+                    observations.addProperty("viaProxyExitCode", viaProxy.exitCode());
+                    observations.add("viaProxyErrorLines", viaProxy.errorLines());
+                } catch (Throwable proxyCleanupFailure) {
+                    observations.addProperty("viaProxyCleanupError", String.valueOf(proxyCleanupFailure));
+                }
             }
             legacyServer.stop();
             try {
@@ -788,6 +842,316 @@ public final class Compat1888GameTest implements FabricClientGameTest {
         });
     }
 
+    private static void runProxy(ClientGameTestContext context, GameEvidence evidence, LocalLibriumBackend api,
+                                 LibriumService service, OfficialVanillaServer legacyServer, ViaProxyProcess viaProxy,
+                                 String address, JsonObject observations, List<String> screenshots) {
+        final String suite = System.getProperty("speedruns.test.suite", "compatproxy-1888");
+        final String version = catalogVersion();
+        final String targetId = System.getProperty("speedruns.test.targetId", "minecraft:diamond");
+        final String targetName = System.getProperty("speedruns.test.targetName", "Алмаз");
+        final String unrelatedItem = System.getProperty("speedruns.test.unrelatedItemId", "minecraft:dirt");
+        final String backendAddress = "127.0.0.1:" + System.getProperty("speedruns.test.legacyPort", "");
+        AtomicReference<LocalLibriumBackend.Run> runRef = new AtomicReference<>();
+
+        evidence.check("COMPAT-PROXY-CARD", "ViaProxy route card shows exact minecraft:diamond target for local frontend", () -> {
+            LocalLibriumBackend.Run run = api.issueModRun(new LocalLibriumBackend.Scenario(
+                    address, targetId, targetName, "Test Survival", version));
+            runRef.set(run);
+            clickLabel(context, "Ваше задание");
+            context.waitForScreen(RunScreen.class);
+            context.waitFor(client -> run.id.equals(service.runId()) && targetId.equals(service.targetId()) && !service.busy, 400);
+            context.waitTicks(5);
+            require(!FabricLoader.getInstance().isModLoaded("viafabricplus"), "ViaFabricPlus must be absent in proxy route");
+            require(address.equals(run.address), "assignment address is not the ViaProxy frontend: " + run.address);
+            Item resolved = TargetItem.resolve(targetId, version);
+            require(resolved == Items.DIAMOND && targetId.equals(BuiltInRegistries.ITEM.getKey(resolved).toString()),
+                    "proxy target resolved incorrectly: " + BuiltInRegistries.ITEM.getKey(resolved));
+            String displayName = TargetItem.name(targetId, targetName, version).getString();
+            require(!displayName.isBlank(), "proxy target display name is empty");
+            Path screenshot = context.takeScreenshot(suite + "-card");
+            screenshots.add(screenshot.getFileName().toString());
+            context.waitTicks(1);
+            IconPixels pixels = context.computeOnClient(client -> classifyIcon(client, screenshot));
+            require(pixels.teal >= ICON_PIXEL_THRESHOLD, "proxy diamond card rendered no teal icon signature: " + pixels);
+            JsonObject card = new JsonObject();
+            card.addProperty("runId", run.id);
+            card.addProperty("targetId", run.targetId);
+            card.addProperty("targetName", run.targetName);
+            card.addProperty("catalogVersion", version);
+            card.addProperty("resolvedItemId", BuiltInRegistries.ITEM.getKey(resolved).toString());
+            card.addProperty("displayName", displayName);
+            card.addProperty("frontendAddress", address);
+            card.addProperty("backendAddress", backendAddress);
+            card.addProperty("vfpLoaded", false);
+            card.addProperty("tealPixels", pixels.teal);
+            card.addProperty("screenshot", screenshot.getFileName().toString());
+            observations.add("card", card);
+        });
+
+        evidence.check("COMPAT-PROXY-CONNECT", "Real click joins vanilla 1.8.8 through ViaProxy; backend log confirms Player0 join", () -> {
+            LocalLibriumBackend.Run run = runRef.get();
+            require(run != null, "proxy run is missing");
+            clickLabel(context, "Начать и подключиться");
+            context.waitFor(client -> client.player != null && client.level != null, 1_200);
+            context.waitFor(client -> legacyServer.countLinesContaining("Player0 joined the game") >= 1, 400);
+            context.waitFor(client -> service.running() && "running".equals(service.runStatus()) && !service.busy, 600);
+            LocalLibriumBackend.Run backendRun = api.currentRun();
+            require(backendRun != null && run.id.equals(backendRun.id) && "running".equals(backendRun.status),
+                    "backend run is not running after ViaProxy join");
+            assertEqualsCount(1, eventCalls(api, run.id, "start").size(), "initial accepted start events");
+            String clientServerAddress = context.computeOnClient(client -> client.getCurrentServer() == null ? "" : client.getCurrentServer().ip);
+            require(address.equals(clientServerAddress), "client is not connected to ViaProxy frontend " + address + ": " + clientServerAddress);
+            require(!backendAddress.equals(clientServerAddress), "client connected directly to backend instead of ViaProxy");
+            require(!FabricLoader.getInstance().isModLoaded("viafabricplus"), "ViaFabricPlus must be absent in proxy route");
+            String dimension = context.computeOnClient(client -> client.level.dimension().identifier().toString());
+            String joinedLine = legacyServer.firstLineContaining("Player0 joined the game");
+            String startupLine = legacyServer.firstLineContaining("Starting minecraft server version " + version);
+            require(!startupLine.isBlank(), "backend server log does not prove world version " + version);
+            long first = service.elapsedNowMilliseconds();
+            context.waitFor(client -> service.elapsedNowMilliseconds() >= first + 100, 100);
+            require(service.elapsedNowMilliseconds() > first, "timer did not advance after proxy start");
+            Path hud = context.takeScreenshot(suite + "-world-hud");
+            screenshots.add(hud.getFileName().toString());
+            JsonObject connected = new JsonObject();
+            connected.addProperty("runId", run.id);
+            connected.addProperty("frontendAddress", address);
+            connected.addProperty("backendAddress", backendAddress);
+            connected.addProperty("clientServerAddress", clientServerAddress);
+            connected.addProperty("vfpLoaded", false);
+            connected.addProperty("backendWorldVersion", version);
+            connected.addProperty("backendStartupLine", startupLine);
+            connected.addProperty("serverJoinedLine", joinedLine);
+            connected.addProperty("joinCount", legacyServer.countLinesContaining("Player0 joined the game"));
+            connected.addProperty("startEvents", eventCalls(api, run.id, "start").size());
+            connected.addProperty("dimension", dimension);
+            connected.addProperty("screenshot", hud.getFileName().toString());
+            observations.add("connectStart", connected);
+        });
+
+        evidence.check("COMPAT-PROXY-KICK-PAUSE", "Server kick produces exactly one pause with same active runId and frozen timer", () -> {
+            LocalLibriumBackend.Run run = runRef.get();
+            require(run != null, "proxy run is missing");
+            long resetsBefore = api.requests("/mod/runs/" + run.id + "/reset").size();
+            int finishesBefore = eventCalls(api, run.id, "finish").size();
+            String kickCommand = "kick Player0 Librium kick reconnect probe";
+            legacyServer.send(kickCommand);
+            context.waitFor(client -> client.gui.screen() instanceof DisconnectedScreen, 400);
+            context.waitFor(client -> legacyServer.hasLineContaining("Player0 left the game")
+                    || legacyServer.hasLineContaining("lost connection"), 400);
+            context.waitFor(client -> eventCalls(api, run.id, "disconnect").size() >= 1, 600);
+            context.waitFor(client -> api.currentRun() != null && api.currentRun().pausedAtMillis >= 0
+                    && !service.running() && service.runSnapshot().serverPaused() && !service.busy
+                    && run.id.equals(service.runId()), 400);
+            context.waitTicks(40);
+            assertEqualsCount(1, eventCalls(api, run.id, "disconnect").size(), "accepted disconnect/pause events after kick");
+            assertEqualsCount(1, eventCalls(api, run.id, "start").size(), "accepted start events before reconnect");
+            assertEqualsCount(finishesBefore, eventCalls(api, run.id, "finish").size(), "finish events on kick");
+            assertEqualsCount(resetsBefore, api.requests("/mod/runs/" + run.id + "/reset").size(), "reset requests on kick");
+            LocalLibriumBackend.Run backendRun = api.currentRun();
+            require(backendRun != null && run.id.equals(backendRun.id) && "running".equals(backendRun.status)
+                    && backendRun.pausedAtMillis >= 0, "backend run is not paused with same runId after kick");
+            long frozenClient = service.elapsedNowMilliseconds();
+            long frozenBackend = backendElapsed(backendRun);
+            context.waitTicks(20);
+            require(service.elapsedNowMilliseconds() == frozenClient, "client timer moved while paused after kick");
+            require(backendElapsed(api.currentRun()) == frozenBackend, "backend timer moved while paused after kick");
+            require(run.id.equals(service.runId()) && service.runSnapshot().serverPaused(), "kick changed active runId or pause state");
+            Path screenshot = context.takeScreenshot(suite + "-kicked-disconnected");
+            screenshots.add(screenshot.getFileName().toString());
+            JsonObject pause = new JsonObject();
+            pause.addProperty("runId", run.id);
+            pause.addProperty("kickCommand", kickCommand);
+            pause.addProperty("disconnectEvents", eventCalls(api, run.id, "disconnect").size());
+            pause.addProperty("startEvents", eventCalls(api, run.id, "start").size());
+            pause.addProperty("finishEvents", eventCalls(api, run.id, "finish").size());
+            pause.addProperty("resetRequests", api.requests("/mod/runs/" + run.id + "/reset").size());
+            pause.addProperty("clientPaused", service.runSnapshot().serverPaused());
+            pause.addProperty("backendPaused", backendRun.pausedAtMillis >= 0);
+            pause.addProperty("frozenClientMilliseconds", frozenClient);
+            pause.addProperty("frozenBackendMilliseconds", frozenBackend);
+            pause.addProperty("backendRevision", backendRun.revision);
+            pause.addProperty("serverLeftLine", legacyServer.firstLineContaining("Player0 left the game"));
+            pause.addProperty("screenshot", screenshot.getFileName().toString());
+            observations.add("kickPause", pause);
+        });
+
+        evidence.check("COMPAT-PROXY-RECONNECT-UI", "Reconnect through real Librium UI resumes the same runId", () -> {
+            LocalLibriumBackend.Run run = runRef.get();
+            require(run != null, "proxy run is missing");
+            List<String> uiActions = new ArrayList<>();
+            String backLabel = Component.translatable("gui.toMenu").getString();
+            SpeedrunsClientGameTest.ButtonInfo back = context.computeOnClient(client -> {
+                var screen = client.gui.screen();
+                if (screen == null) return null;
+                SpeedrunsClientGameTest.ButtonInfo localized = findButton(screen, backLabel, client);
+                if (localized != null) return localized;
+                return findButton(screen, "Back to Server List", client);
+            });
+            require(back != null && back.visible() && back.active(), "DisconnectedScreen return button missing: "
+                    + context.computeOnClient(client -> labels(client.gui.screen())));
+            click(context, back);
+            uiActions.add("DisconnectedScreen/" + backLabel);
+            context.waitFor(client -> client.gui.screen() instanceof RunScreen
+                    || client.gui.screen() instanceof JoinMultiplayerScreen
+                    || client.gui.screen() instanceof TitleScreen, 300);
+            if (context.computeOnClient(client -> client.gui.screen() instanceof TitleScreen)) {
+                clickLabel(context, "Librium Speedruns");
+                uiActions.add("TitleScreen/Librium Speedruns");
+                context.waitForScreen(LibriumScreen.class);
+                clickLabel(context, "Ваше задание");
+                uiActions.add("LibriumScreen/Ваше задание");
+                context.waitForScreen(RunScreen.class);
+            } else if (context.computeOnClient(client -> client.gui.screen() instanceof JoinMultiplayerScreen)) {
+                clickLabel(context, "Librium Speedruns");
+                uiActions.add("JoinMultiplayerScreen/Librium Speedruns");
+                context.waitForScreen(RunScreen.class);
+            } else {
+                uiActions.add("RunScreen already open");
+            }
+            context.waitFor(client -> !service.busy && run.id.equals(service.runId())
+                    && service.runSnapshot().serverPaused(), 400);
+            Path pausedCard = context.takeScreenshot(suite + "-paused-card");
+            screenshots.add(pausedCard.getFileName().toString());
+            clickLabel(context, "Продолжить и подключиться");
+            uiActions.add("RunScreen/Продолжить и подключиться");
+            context.waitFor(client -> client.player != null && client.level != null, 1_200);
+            context.waitFor(client -> legacyServer.countLinesContaining("Player0 joined the game") >= 2, 400);
+            context.waitFor(client -> service.running() && "running".equals(service.runStatus())
+                    && !service.runSnapshot().serverPaused() && !service.busy, 600);
+            LocalLibriumBackend.Run resumed = api.currentRun();
+            require(resumed != null && run.id.equals(resumed.id) && "running".equals(resumed.status)
+                    && resumed.pausedAtMillis < 0, "backend did not resume the same runId after kick");
+            assertEqualsCount(2, eventCalls(api, run.id, "start").size(), "start events after reconnect");
+            assertEqualsCount(1, eventCalls(api, run.id, "disconnect").size(), "pause events after reconnect");
+            assertEqualsCount(0, api.requests("/mod/runs/" + run.id + "/reset").size(), "reset calls during reconnect");
+            require(run.id.equals(service.runId()) && service.running(), "client did not resume same runId");
+            String clientServerAddress = context.computeOnClient(client -> client.getCurrentServer() == null ? "" : client.getCurrentServer().ip);
+            require(address.equals(clientServerAddress), "reconnected client is not on ViaProxy frontend: " + clientServerAddress);
+            long first = service.elapsedNowMilliseconds();
+            context.waitFor(client -> service.elapsedNowMilliseconds() >= first + 100, 100);
+            require(service.elapsedNowMilliseconds() > first, "timer did not resume after reconnect");
+            Path resumedShot = context.takeScreenshot(suite + "-resumed");
+            screenshots.add(resumedShot.getFileName().toString());
+            JsonObject reconnect = new JsonObject();
+            reconnect.addProperty("runId", run.id);
+            reconnect.addProperty("sameRunId", true);
+            reconnect.addProperty("frontendAddress", address);
+            reconnect.addProperty("backendAddress", backendAddress);
+            reconnect.addProperty("clientServerAddress", clientServerAddress);
+            JsonArray actions = new JsonArray();
+            for (String action : uiActions) actions.add(action);
+            reconnect.add("uiActions", actions);
+            reconnect.addProperty("joinCount", legacyServer.countLinesContaining("Player0 joined the game"));
+            reconnect.addProperty("resumedJoinLine", legacyServer.lastLineContaining("Player0 joined the game"));
+            reconnect.addProperty("startEvents", eventCalls(api, run.id, "start").size());
+            reconnect.addProperty("disconnectEvents", eventCalls(api, run.id, "disconnect").size());
+            reconnect.addProperty("resetRequests", api.requests("/mod/runs/" + run.id + "/reset").size());
+            reconnect.addProperty("backendPaused", resumed.pausedAtMillis >= 0);
+            reconnect.addProperty("clientPaused", service.runSnapshot().serverPaused());
+            reconnect.addProperty("accumulatedPausedMillis", resumed.accumulatedPausedMillis);
+            reconnect.addProperty("vfpLoaded", false);
+            reconnect.addProperty("pausedCardScreenshot", pausedCard.getFileName().toString());
+            reconnect.addProperty("screenshot", resumedShot.getFileName().toString());
+            observations.add("reconnect", reconnect);
+        });
+
+        evidence.check("COMPAT-PROXY-UNRELATED", "Unrelated " + unrelatedItem + " after reconnect does not finish " + targetId, () -> {
+            LocalLibriumBackend.Run run = runRef.get();
+            require(run != null, "proxy run is missing");
+            legacyServer.send("clear @a");
+            context.waitFor(client -> itemCount(client, targetId) == 0 && itemCount(client, unrelatedItem) == 0, 200);
+            legacyServer.send("give @a " + unrelatedItem + " 1");
+            context.waitFor(client -> itemCount(client, unrelatedItem) >= 1, 300);
+            context.waitTicks(20);
+            JsonObject inventory = context.computeOnClient(Compat1888GameTest::inventorySnapshot);
+            require(inventory.has(unrelatedItem) && !inventory.has(targetId),
+                    "unrelated item inventory mismatch after reconnect: " + inventory);
+            assertEqualsCount(0, eventCalls(api, run.id, "finish").size(), "finish requests after unrelated item");
+            require(service.running() && run.id.equals(service.runId()) && "running".equals(api.currentRun().status),
+                    "unrelated item changed resumed run state");
+            Path screenshot = context.takeScreenshot(suite + "-negative-unrelated");
+            screenshots.add(screenshot.getFileName().toString());
+            JsonObject negative = new JsonObject();
+            negative.addProperty("runId", run.id);
+            negative.addProperty("serverCommand", "give @a " + unrelatedItem + " 1");
+            negative.addProperty("unrelatedItemId", unrelatedItem);
+            negative.addProperty("finishEvents", eventCalls(api, run.id, "finish").size());
+            negative.addProperty("runStillRunning", true);
+            negative.addProperty("screenshot", screenshot.getFileName().toString());
+            observations.add("unrelatedItem", negative);
+        });
+
+        evidence.check("COMPAT-PROXY-FINISH", "Target " + targetId + " finishes exactly once after ViaProxy reconnect without repeats", () -> {
+            LocalLibriumBackend.Run run = runRef.get();
+            require(run != null, "proxy run is missing");
+            long revisionBefore = api.currentRun().revision;
+            int chatBefore = finishChatCount(context);
+            legacyServer.send("give @a " + targetId + " 1");
+            context.waitFor(client -> itemCount(client, targetId) >= 1, 300);
+            context.waitFor(client -> "finished".equals(api.currentRun().status) && service.runId().isEmpty()
+                    && !service.running() && !service.busy, 600);
+            context.waitFor(client -> {
+                String title = hudTitle(client);
+                return title.contains("Предмет получен") || title.contains("Получено");
+            }, 100);
+            List<LocalLibriumBackend.RecordedRequest> finishRequests = eventRequests(api, run.id, "finish");
+            assertEqualsCount(1, eventCalls(api, run.id, "finish").size(), "accepted finish events");
+            require(finishRequests.size() == 1 && finishRequests.get(0).status() == 200,
+                    "expected one successful proxy finish request, got " + finishRequests.size());
+            JsonObject finishBody = JsonParser.parseString(finishRequests.get(0).body()).getAsJsonObject();
+            require(targetId.equals(finishBody.get("targetId").getAsString()),
+                    "finish targetId changed in proxy route: " + finishBody);
+            LocalLibriumBackend.Run finished = api.currentRun();
+            require(finished != null && run.id.equals(finished.id) && "finished".equals(finished.status),
+                    "backend did not finish exactly this proxy run");
+            require(finished.revision == revisionBefore + 1, "proxy finish revision changed incorrectly: "
+                    + revisionBefore + " -> " + finished.revision);
+            int chatAfter = finishChatCount(context);
+            assertEqualsCount(chatBefore + 1, chatAfter, "visible proxy finish chat notification");
+            require(service.runId().isEmpty() && !service.running(), "finished proxy run was not cleared from client");
+            String visibleTitle = context.computeOnClient(client -> hudTitle(client));
+            String visibleSubtitle = context.computeOnClient(client -> hudSubtitle(client));
+            require(!visibleSubtitle.isBlank(), "proxy finish subtitle is missing");
+            Path screenshot = context.takeScreenshot(suite + "-finish");
+            screenshots.add(screenshot.getFileName().toString());
+            context.waitTicks(30);
+            try { Thread.sleep(150L); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+            context.waitTicks(10);
+            assertEqualsCount(1, eventCalls(api, run.id, "finish").size(), "finish events after waiting");
+            assertEqualsCount(revisionBefore + 1, api.currentRun().revision, "run revision after waiting");
+            Path stable = context.takeScreenshot(suite + "-finish-stable");
+            screenshots.add(stable.getFileName().toString());
+            JsonObject result = new JsonObject();
+            result.addProperty("runId", run.id);
+            result.addProperty("targetId", finishBody.get("targetId").getAsString());
+            result.addProperty("acceptedFinishEvents", eventCalls(api, run.id, "finish").size());
+            result.addProperty("startEvents", eventCalls(api, run.id, "start").size());
+            result.addProperty("disconnectEvents", eventCalls(api, run.id, "disconnect").size());
+            result.addProperty("resetRequests", api.requests("/mod/runs/" + run.id + "/reset").size());
+            result.addProperty("revisionBefore", revisionBefore);
+            result.addProperty("revisionAfter", api.currentRun().revision);
+            result.addProperty("chatEffectsBefore", chatBefore);
+            result.addProperty("chatEffectsAfter", chatAfter);
+            result.addProperty("hudTitle", visibleTitle);
+            result.addProperty("hudSubtitle", visibleSubtitle);
+            result.addProperty("frontendAddress", address);
+            result.addProperty("backendAddress", backendAddress);
+            result.addProperty("vfpLoaded", false);
+            result.addProperty("backendWorldVersion", version);
+            result.addProperty("screenshot", screenshot.getFileName().toString());
+            result.addProperty("stableScreenshot", stable.getFileName().toString());
+            observations.add("finish", result);
+        });
+    }
+
+    private static long backendElapsed(LocalLibriumBackend.Run run) {
+        if (run == null) return -1;
+        if (run.status.equals("finished")) return Math.max(0, run.finishedElapsedMillis);
+        if (run.startedAtMillis == 0) return 0;
+        long end = run.pausedAtMillis >= 0 ? run.pausedAtMillis : System.currentTimeMillis();
+        return Math.max(0, end - run.startedAtMillis - run.accumulatedPausedMillis);
+    }
+
     private static Path defaultJavaExecutable() {
         return Path.of(System.getProperty("java.home"), "bin",
                 System.getProperty("os.name", "").toLowerCase().contains("win") ? "java.exe" : "java");
@@ -957,6 +1321,139 @@ public final class Compat1888GameTest implements FabricClientGameTest {
         return array;
     }
 
+    private static final class ViaProxyProcess {
+        private final Path jar;
+        private final int proxyPort;
+        private final int backendPort;
+        private final String backendVersion;
+        private final Path runDir;
+        private final Path logFile;
+        private final List<String> lines = new CopyOnWriteArrayList<>();
+        private final AtomicBoolean stopped = new AtomicBoolean(false);
+        private Process process;
+        private Thread reader;
+        private volatile Integer exitCode;
+
+        ViaProxyProcess(Path jar, int proxyPort, int backendPort, String backendVersion, Path runDir) {
+            this.jar = jar;
+            this.proxyPort = proxyPort;
+            this.backendPort = backendPort;
+            this.backendVersion = backendVersion;
+            this.runDir = runDir;
+            this.logFile = runDir.resolve("viaproxy-console.log");
+        }
+
+        List<String> command() {
+            List<String> command = new ArrayList<>();
+            command.add(defaultJavaExecutable().toString());
+            command.add("-Xms256M");
+            command.add("-Xmx512M");
+            command.add("-jar");
+            command.add(jar.toString());
+            command.add("cli");
+            command.add("--bind-address");
+            command.add("127.0.0.1:" + proxyPort);
+            command.add("--backend-address");
+            command.add("127.0.0.1:" + backendPort);
+            command.add("--backend-version");
+            command.add(backendVersion);
+            command.add("--auth-method");
+            command.add("NONE");
+            return command;
+        }
+
+        void start() throws Exception {
+            require(Files.isRegularFile(jar), "ViaProxy jar is missing: " + jar);
+            require(proxyPort > 0 && backendPort > 0 && proxyPort != backendPort, "ViaProxy needs two loopback ports");
+            Files.createDirectories(runDir);
+            ProcessBuilder builder = new ProcessBuilder(command());
+            builder.directory(runDir.toFile());
+            builder.redirectErrorStream(true);
+            process = builder.start();
+            reader = new Thread(() -> {
+                try (BufferedReader in = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
+                     PrintWriter log = new PrintWriter(Files.newBufferedWriter(logFile, StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = in.readLine()) != null) {
+                        lines.add(line);
+                        log.println(line);
+                        log.flush();
+                    }
+                } catch (IOException failure) {
+                    lines.add("VIAPROXY READER ERROR: " + failure);
+                }
+            }, "compat-proxy-reader");
+            reader.setDaemon(true);
+            reader.start();
+            Runtime.getRuntime().addShutdownHook(new Thread(this::stopQuietly, "compat-proxy-shutdown"));
+            long deadline = System.currentTimeMillis() + 45_000L;
+            String bindMarker = "Binding proxy server to 127.0.0.1:" + proxyPort;
+            while (System.currentTimeMillis() < deadline) {
+                if (lines.stream().anyMatch(line -> line.contains(bindMarker))) {
+                    Thread.sleep(300L);
+                    return;
+                }
+                if (!process.isAlive()) break;
+                Thread.sleep(100L);
+            }
+            throw new IllegalStateException("ViaProxy did not bind frontend " + bindMarker + " (jar=" + jar
+                    + ", exit=" + (process.isAlive() ? "alive" : process.exitValue()) + ", log=" + logFile + ")");
+        }
+
+        JsonObject observations() {
+            JsonObject json = new JsonObject();
+            json.addProperty("frontendAddress", "127.0.0.1:" + proxyPort);
+            json.addProperty("backendAddress", "127.0.0.1:" + backendPort);
+            json.addProperty("backendVersion", backendVersion);
+            json.addProperty("authMethod", "NONE");
+            json.addProperty("suppressClientPacketErrors", false);
+            json.addProperty("ignoreProtocolTranslationErrors", false);
+            JsonArray args = new JsonArray();
+            for (String arg : command()) args.add(arg);
+            json.add("command", args);
+            json.addProperty("log", logFile.toString());
+            return json;
+        }
+
+        JsonArray errorLines() {
+            JsonArray out = new JsonArray();
+            for (String line : lines) {
+                if (line.contains("ERROR") || line.contains("Exception") || line.contains("SEVERE")) out.add(line);
+            }
+            return out;
+        }
+
+        void stop() {
+            if (!stopped.compareAndSet(false, true)) return;
+            Process active = process;
+            if (active != null) {
+                try {
+                    if (active.isAlive()) {
+                        active.destroy();
+                        if (!active.waitFor(5, TimeUnit.SECONDS)) {
+                            active.destroyForcibly();
+                            active.waitFor(5, TimeUnit.SECONDS);
+                        }
+                    }
+                    if (active.isAlive()) active.destroyForcibly();
+                    exitCode = active.isAlive() ? -1 : active.exitValue();
+                } catch (Throwable failure) {
+                    lines.add("VIAPROXY STOP ERROR: " + failure);
+                    try { active.destroyForcibly(); } catch (Throwable ignored) { }
+                }
+            }
+            try { if (reader != null) reader.join(5_000L); } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        private void stopQuietly() {
+            try { stop(); } catch (Throwable ignored) { }
+        }
+
+        Integer exitCode() { return exitCode; }
+    }
+
     private static final class OfficialVanillaServer {
         private final Path jar;
         private final int port;
@@ -1054,8 +1551,18 @@ public final class Compat1888GameTest implements FabricClientGameTest {
             return lines.stream().anyMatch(line -> line.contains(text));
         }
 
+        long countLinesContaining(String text) {
+            return lines.stream().filter(line -> line.contains(text)).count();
+        }
+
         String firstLineContaining(String text) {
             return lines.stream().filter(line -> line.contains(text)).findFirst().orElse("");
+        }
+
+        String lastLineContaining(String text) {
+            String last = "";
+            for (String line : lines) if (line.contains(text)) last = line;
+            return last;
         }
 
         JsonArray startupLines() {
