@@ -61,13 +61,45 @@
   "graphicsTasks": [
     "clientSmokeTest",
     "clientFullTest",
-    "clientRestartMenuTest"
+    "clientRestartMenuTest",
+    "clientCompat1888Test",
+    "clientCompat1888LegacyTest"
   ],
   "timeouts": {
     "taskSeconds": 600,
     "probeSeconds": 180
   },
   "scenarios": {
+    "COMPAT-1888": {
+      "name": "Minecraft 26.4.1 -> official vanilla 1.8.8 direct control, ViaFabricPlus 5.2.2 and legacy grass normalization E2E",
+      "modes": [
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "assemble",
+        "clientCompat1888Test"
+      ],
+      "versions": [
+        "26.4.1"
+      ],
+      "requiresGraphics": true
+    },
+    "COMPAT-1888-LEGACY": {
+      "name": "Issued legacy minecraft:grass (1.8.8 2:0) target normalization E2E",
+      "modes": [
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "assemble",
+        "clientCompat1888LegacyTest"
+      ],
+      "versions": [
+        "26.4.1"
+      ],
+      "requiresGraphics": true
+    },
     "E2E-16": {
       "name": "Preserved refresh-only authorization across a real client restart",
       "modes": [

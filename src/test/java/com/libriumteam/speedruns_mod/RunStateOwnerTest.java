@@ -321,6 +321,27 @@ class RunStateOwnerTest {
         assertEquals(1, snapshot.revision());
     }
 
+    @Test @DisplayName("RUN-OWNER resolves legacy grass for tracking but preserves backend targetId in finish data")
+    void legacyGrassTrackingKeepsBackendTargetId() {
+        RunData issued = new RunData(RUN_A, "127.0.0.1:25575", "minecraft:grass", "Блок травы",
+                "Test Survival", "1.8.8", RunData.Status.ISSUED, 0, 1, null);
+        assertEquals(RunStateOwner.ApplyResult.APPLIED,
+                owner.applyFetchSnapshot(owner.context(SESSION), SESSION, issued));
+        owner.armTargetTracking(0);
+        assertFalse(owner.observeTarget(0).finishRequested());
+        assertTrue(owner.observeTarget(1).finishRequested(), "resolved minecraft:grass_block baseline counts");
+        RunStateOwner.Operation start = owner.beginStart(SESSION);
+        assertNotNull(start);
+        RunData running = new RunData(RUN_A, "127.0.0.1:25575", "minecraft:grass", "Блок травы",
+                "Test Survival", "1.8.8", RunData.Status.RUNNING, 100, 2, null);
+        assertEquals(RunStateOwner.ApplyResult.CONFIRMED_START, owner.applyEventResponse(start, SESSION, running));
+        RunStateOwner.Operation finish = owner.beginEvent(SESSION, IdempotentEventLedger.EventType.FINISH);
+        assertNotNull(finish);
+        assertEquals("minecraft:grass", finish.targetId());
+        assertEquals("minecraft:grass", owner.snapshot().targetId());
+        assertEquals("1.8.8", owner.snapshot().version());
+    }
+
     @Test @DisplayName("RUN-OWNER parses nullable pausedAt and idempotent event metadata")
     void parsesProjectionContract() {
         JsonObject json = JsonParser.parseString("{\"runId\":\"r1\",\"address\":\"127.0.0.1:25575\",\"targetId\":\"minecraft:diamond\",\"status\":\"running\",\"elapsedMilliseconds\":42,\"revision\":3,\"pausedAt\":\"" + PAUSED_AT + "\",\"eventStatus\":\"running\",\"replayed\":true}").getAsJsonObject();

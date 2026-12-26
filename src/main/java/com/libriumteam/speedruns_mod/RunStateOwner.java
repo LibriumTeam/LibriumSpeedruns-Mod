@@ -293,11 +293,12 @@ public final class RunStateOwner {
 
     public synchronized void armTargetTracking(int initialInventoryCount) {
         SpeedrunRun.Assignment a = run.assignment();
-        tracker.arm(a.runId(), a.targetId(), initialInventoryCount);
+        tracker.arm(a.runId(), TargetIdentity.clientItemId(a.targetId(), a.version()), initialInventoryCount);
     }
 
     public synchronized TargetItemTracker.Observation observeTarget(int targetInventoryCount) {
-        return tracker.observe(run.assignment().targetId(), targetInventoryCount);
+        SpeedrunRun.Assignment a = run.assignment();
+        return tracker.observe(TargetIdentity.clientItemId(a.targetId(), a.version()), targetInventoryCount);
     }
 
     public synchronized void clearAll() {

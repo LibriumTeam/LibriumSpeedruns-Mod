@@ -94,13 +94,13 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
                 var joined=actual==null?null:net.minecraft.client.multiplayer.resolver.ServerAddress.parseString(actual.ip);
                 s.connecting=false;
                 if(joined!=null&&expected.getHost().equalsIgnoreCase(joined.getHost())&&expected.getPort()==joined.getPort()){
-                    s.beginTargetTracking(countTarget(client,run.targetId()));s.event("start");
+                    s.beginTargetTracking(countTarget(client,run));s.event("start");
                 }else{s.startFailed=true;s.message="Не удалось проверить адрес сервера";}
             }
             RunStateOwner.Snapshot tickRun=s.runSnapshot();
             if(restartAfterRespawn&&client.player!=null&&client.level!=null&&client.player.isAlive()&&!(client.gui.screen() instanceof DeathScreen)&&!s.busy&&!tickRun.resetPending()){
                 restartAfterRespawn=false;
-                if(tickRun.status().equals("issued")&&tickRun.hasRun()){s.beginTargetTracking(countTarget(client,tickRun.targetId()));s.event("start");}
+                if(tickRun.status().equals("issued")&&tickRun.hasRun()){s.beginTargetTracking(countTarget(client,tickRun));s.event("start");}
             }
             if(s.startFailed&&client.player==null&&!s.connecting)s.startFailed=false;
             if(client.player==null&&!tickRun.locallyActive()&&!tickRun.resetPending()&&!s.connecting)s.resetNotice="";
@@ -117,11 +117,11 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
                 connectionPolicy.shouldPause(true,false,false,System.currentTimeMillis());
                 // Inventory observations never wait for the network lock: a target gained while a
                 // heartbeat/start is in flight is latched and its finish is queued by the service.
-                int count=countTarget(client,tickRun.targetId());
+                int count=countTarget(client,tickRun);
                 var observation=s.observeTarget(count);
                 if(observation.finishRequested()){
                     var connection = client.getConnection();
-                    Component item = TargetItem.name(tickRun.targetId(), tickRun.targetName());
+                    Component item = TargetItem.name(tickRun.targetId(), tickRun.targetName(), tickRun.version());
                     s.finish(seconds -> client.execute(() -> {
                         if(client.player != null && client.getConnection() == connection)
                             showFinish(client, item, seconds);
@@ -150,10 +150,10 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
             else if(run.startPending())line="Подтверждаем запуск...";
             else {line="Librium Speedruns  "+com.libriumteam.speedruns_mod.RunTimer.format(s.elapsedNowMilliseconds());}
             graphics.text(client.font,line,10,9,s.startFailed?0xffff7777:0xffffffff,true);
-            var item=TargetItem.resolve(run.targetId());
+            var item=TargetItem.resolve(run.targetId(),run.version());
             graphics.item(new ItemStack(item==Items.AIR?Items.BARRIER:item),10,23);
             // Keep the HTTP status code inside the existing HUD width by dropping only the redundant transport phrase.
-            String detail=s.startFailed?s.message.replace("Сервер ответил: ",""):TargetItem.name(run.targetId(),run.targetName()).getString();
+            String detail=s.startFailed?s.message.replace("Сервер ответил: ",""):TargetItem.name(run.targetId(),run.targetName(),run.version()).getString();
             graphics.text(client.font,client.font.plainSubstrByWidth(detail,155),30,27,s.startFailed?0xffffaaaa:0xffffdd66,true);
         });
     }
@@ -171,5 +171,5 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
         UiSound.play(client.getSoundManager(), SoundEvents.PLAYER_LEVELUP, 1.0F);
     }
 
-    private static int countTarget(net.minecraft.client.Minecraft client,String target){int count=0;for(var stack:client.player.getInventory().getNonEquipmentItems())if(!stack.isEmpty()&&BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals(target))count+=stack.getCount();return count;}
+    private static int countTarget(net.minecraft.client.Minecraft client,RunStateOwner.Snapshot run){String target=com.libriumteam.speedruns_mod.TargetIdentity.clientItemId(run.targetId(),run.version());if(target.isBlank()||"minecraft:air".equals(target))return 0;var identifier=Identifier.tryParse(target);if(identifier==null)return 0;var expected=BuiltInRegistries.ITEM.getOptional(identifier).orElse(Items.AIR);if(expected==Items.AIR)return 0;int count=0;for(var stack:client.player.getInventory().getNonEquipmentItems())if(!stack.isEmpty()&&stack.getItem()==expected)count+=stack.getCount();return count;}
 }

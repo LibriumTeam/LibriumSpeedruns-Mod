@@ -89,6 +89,13 @@ sourceSets {
         compileClasspath += sourceSets.main.output + sourceSets.client.output + sourceSets.integrationTest.output
         runtimeClasspath += sourceSets.main.output + sourceSets.client.output + sourceSets.integrationTest.output
     }
+    // Opt-in real-client profile for Minecraft 26.4.1 -> official vanilla 1.8.8.
+    // It reuses compiled GameEvidence/UI helper classes from gametest (classes only, not its mod
+    // resources) and keeps ViaFabricPlus strictly on the VFP run task's test classpath.
+    gametest1888 {
+        compileClasspath += sourceSets.main.output + sourceSets.client.output + sourceSets.integrationTest.output + sourceSets.gametest.output.classesDirs
+        runtimeClasspath += sourceSets.main.output + sourceSets.client.output + sourceSets.integrationTest.output + sourceSets.gametest.output.classesDirs
+    }
 }
 
 configurations {
@@ -96,6 +103,8 @@ configurations {
     integrationTestRuntimeOnly.extendsFrom testRuntimeOnly
     gametestmenuCompileClasspath.extendsFrom compileClasspath, clientCompileClasspath
     gametestmenuRuntimeClasspath.extendsFrom runtimeClasspath, clientRuntimeClasspath
+    gametest1888CompileClasspath.extendsFrom compileClasspath, clientCompileClasspath
+    gametest1888RuntimeClasspath.extendsFrom runtimeClasspath, clientRuntimeClasspath
 }
 
 dependencies {
@@ -120,10 +129,17 @@ tasks.register('integrationTest', Test) {
 }
 tasks.named('compileGametestJava').configure { dependsOn tasks.named('compileIntegrationTestJava') }
 tasks.named('compileGametestmenuJava').configure { dependsOn tasks.named('compileIntegrationTestJava') }
+tasks.named('compileGametest1888Java').configure {
+    dependsOn tasks.named('compileIntegrationTestJava')
+    dependsOn tasks.named('compileGametestJava')
+}
 
 loom.mods {
     "speedruns-mod-gametest-menu" {
         sourceSet sourceSets.gametestmenu
+    }
+    "speedruns-mod-gametest-1888" {
+        sourceSet sourceSets.gametest1888
     }
 }
 
@@ -138,6 +154,21 @@ loom.runs.create("clientGameTestMenu") { run ->
     run.getSystemProperties().put("fabric.client.gametest", "")
     run.getSystemProperties().put("fabric.client.gametest.testModResourcesPath", layout.buildDirectory.dir("resources/gametestmenu").get().asFile.absolutePath)
     run.getDisplayName().set("Minecraft Client GameTest (Mod Menu profile)")
+}
+
+// Opt-in 26.4.1 -> official vanilla 1.8.8 profiles. All three use a dedicated source set,
+// dedicated run directories and unique loopback ports; only VFP profiles get ViaFabricPlus
+// appended to their client test classpath. Ordinary Standard/Full runs never load VFP.
+def compat1888Runs = ['clientCompat1888Direct', 'clientCompat1888Vfp', 'clientCompat1888Legacy']
+compat1888Runs.each { runName ->
+    loom.runs.create(runName) { run ->
+        run.inherit(loom.runs.getByName("clientGameTest"))
+        run.getSourceSet().set("gametest1888")
+        run.getRunDirectory().set(project.file("build/run/${project.minecraft_version}/${runName}"))
+        run.getSystemProperties().put("fabric.client.gametest", "")
+        run.getSystemProperties().put("fabric.client.gametest.testModResourcesPath", layout.buildDirectory.dir("resources/gametest1888").get().asFile.absolutePath)
+        run.getDisplayName().set("Minecraft Client GameTest (26.4.1 -> vanilla 1.8.8 ${runName.substring('clientCompat1888'.length())})")
+    }
 }
 
 jacocoTestReport {
@@ -175,6 +206,14 @@ tasks.named('processGametestmenuResources', ProcessResources).configure {
 	inputs.property "modmenuVersion", modmenuVersion
 	filesMatching("fabric.mod.json") {
 		expand "minecraft_version": minecraftVersion, "modmenu_version": modmenuVersion
+	}
+}
+
+tasks.named('processGametest1888Resources', ProcessResources).configure {
+	def minecraftVersion = project.minecraft_version
+	inputs.property "minecraftVersion", minecraftVersion
+	filesMatching("fabric.mod.json") {
+		expand "minecraft_version": minecraftVersion
 	}
 }
 
@@ -454,6 +493,199 @@ tasks.register('clientRestartMenuTest') {
 	dependsOn tasks.named('runClientGameTestMenu')
 	finalizedBy stageMenuClientResults
 }
+
+// Opt-in compatibility profile: Minecraft 26.4.1 + Fabric Loader 0.20.1 -> official vanilla
+// 1.8.8 dedicated server. Artifacts are cached under build/ (or an optional existing cache);
+// no jars are committed and ViaFabricPlus is never added to product runtime or the release JAR.
+def compat1888VfpVersion = '5.2.2'
+def compat1888VfpUrl = 'https://github.com/ViaVersion/ViaFabricPlus/releases/download/5.2.2/ViaFabricPlus-5.2.2.jar'
+def compat1888VfpSha256 = '2b31db83c5768d4ece66dd920d00e7c127ca1d1bb3a7d3ffe729def3b7647d7b'
+def compat1888VfpSize = 10585097L
+def compat1888ServerVersion = '1.8.8'
+// Source: Mojang version_manifest_v2.json -> 1.8.8.json downloads.server
+def compat1888ServerUrl = 'https://launcher.mojang.com/v1/objects/5fafba3f58c40dc51b5c3ca72a98f62dfdae1db7/server.jar'
+def compat1888ServerSha1 = '5fafba3f58c40dc51b5c3ca72a98f62dfdae1db7'
+def compat1888ServerSha256 = '39aef720dc5309476f56f2e96a516f3dd3041bbbf442cbfd47d63acbd06af31e'
+def compat1888ServerSize = 8322852L
+def compat1888CacheDir = file(providers.gradleProperty('speedruns.compatCacheDir')
+        .getOrElse(layout.buildDirectory.dir('compat1888/downloads').get().asFile.absolutePath))
+def compat1888VfpJar = new File(compat1888CacheDir, 'ViaFabricPlus-5.2.2.jar')
+def compat1888ServerJar = new File(compat1888CacheDir, 'minecraft_server.1.8.8.jar')
+
+def compat1888Digest = { File file, String algorithm ->
+    def digest = java.security.MessageDigest.getInstance(algorithm)
+    file.withInputStream { input ->
+        byte[] buffer = new byte[8192]
+        int read
+        while ((read = input.read(buffer)) > 0) digest.update(buffer, 0, read)
+    }
+    digest.digest().collect { String.format('%02x', it & 0xff) }.join()
+}
+def compat1888EnsureArtifact = { File target, String url, Map expected ->
+    if (!target.exists()) {
+        target.parentFile.mkdirs()
+        def temp = new File(target.parentFile, target.name + '.download')
+        temp.delete()
+        def connection = java.net.URI.create(url).toURL().openConnection()
+        connection.connectTimeout = 30000
+        connection.readTimeout = 120000
+        connection.inputStream.withCloseable { input ->
+            temp.withOutputStream { output -> output << input }
+        }
+        java.nio.file.Files.move(temp.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        logger.lifecycle("Downloaded {} from official source {}", target.name, url)
+    }
+    if (expected.size != null && target.length() != expected.size) {
+        throw new GradleException("Integrity error for ${target.name}: size ${target.length()} != ${expected.size}")
+    }
+    if (expected.sha256 != null && compat1888Digest(target, 'SHA-256') != expected.sha256) {
+        throw new GradleException("Integrity error for ${target.name}: SHA-256 mismatch")
+    }
+    if (expected.sha1 != null && compat1888Digest(target, 'SHA-1') != expected.sha1) {
+        throw new GradleException("Integrity error for ${target.name}: SHA-1 mismatch")
+    }
+    logger.lifecycle("Verified {} ({} bytes, SHA-256={})", target.name, target.length(), compat1888Digest(target, 'SHA-256'))
+}
+def prepareCompat1888Artifacts = tasks.register('prepareCompat1888Artifacts') {
+    group = 'verification'
+    description = 'Prepares and verifies pinned official vanilla 1.8.8 server and ViaFabricPlus 5.2.2 test jars.'
+    outputs.upToDateWhen { false }
+    doLast {
+        compat1888EnsureArtifact(compat1888VfpJar, compat1888VfpUrl, [size: compat1888VfpSize, sha256: compat1888VfpSha256])
+        compat1888EnsureArtifact(compat1888ServerJar, compat1888ServerUrl, [size: compat1888ServerSize, sha1: compat1888ServerSha1, sha256: compat1888ServerSha256])
+    }
+}
+
+def compat1888LoopbackPort = {
+    def socket = new java.net.ServerSocket(0, 1, java.net.InetAddress.getByName('127.0.0.1'))
+    try { return socket.getLocalPort() } finally { socket.close() }
+}
+
+def compat1888Profiles = [
+        [key: 'direct', runName: 'clientCompat1888Direct', testTask: 'clientCompat1888DirectTest', mode: 'direct', suite: 'compat1888-direct', vfp: false, junit: 'clientCompat1888Direct', title: 'direct control without VFP'],
+        [key: 'vfp', runName: 'clientCompat1888Vfp', testTask: 'clientCompat1888VfpTest', mode: 'vfp', suite: 'compat1888-vfp', vfp: true, junit: 'clientCompat1888Vfp', title: 'ViaFabricPlus diamond E2E'],
+        [key: 'legacy', runName: 'clientCompat1888Legacy', testTask: 'clientCompat1888LegacyTest', mode: 'legacy-grass', suite: 'compat1888-legacy-grass', vfp: true, junit: 'clientCompat1888Legacy', title: 'legacy grass 2:0 target normalization']
+]
+compat1888Profiles.each { profile ->
+    def runTaskName = 'run' + profile.runName.substring(0, 1).toUpperCase() + profile.runName.substring(1)
+    def runDir = layout.buildDirectory.dir("run/${project.minecraft_version}/${profile.runName}").get().asFile
+    def metadataDir = layout.buildDirectory.dir("run/${project.minecraft_version}/client-metadata-compat1888/${profile.key}").get().asFile
+    def junitDir = layout.buildDirectory.dir("test-results/${profile.junit}").get().asFile
+    tasks.named(runTaskName, JavaExec).configure {
+        group = 'verification'
+        description = "Runs opt-in 26.4.1 -> official vanilla 1.8.8 GameTest (${profile.title})."
+        dependsOn prepareCompat1888Artifacts
+        dependsOn tasks.named('compileIntegrationTestJava')
+        dependsOn tasks.named('compileGametestJava')
+        dependsOn tasks.named('compileGametest1888Java')
+        dependsOn tasks.named('processGametest1888Resources')
+        systemProperty 'speedruns.test.suite', profile.suite
+        systemProperty 'speedruns.test.compatMode', profile.mode
+        systemProperty 'speedruns.test.compatVfpExpected', profile.vfp.toString()
+        systemProperty 'speedruns.test.junitDir', junitDir.absolutePath
+        systemProperty 'speedruns.test.artifactDir', metadataDir.absolutePath
+        systemProperty 'speedruns.test.expectedMinecraftVersion', project.minecraft_version.toString()
+        systemProperty 'speedruns.test.expectedLoaderVersion', project.loader_version.toString()
+        systemProperty 'speedruns.test.expectedFabricApiVersion', project.fabric_api_version.toString()
+        systemProperty 'speedruns.test.expectedModMenuVersion', project.modmenu_version.toString()
+        systemProperty 'speedruns.test.expectedModVersion', project.version.toString()
+        systemProperty 'speedruns.test.expectedVfpVersion', compat1888VfpVersion
+        systemProperty 'speedruns.test.expectedVfpSha256', compat1888VfpSha256
+        systemProperty 'speedruns.test.legacyServerVersion', compat1888ServerVersion
+        systemProperty 'speedruns.test.legacyServerJar', compat1888ServerJar.absolutePath
+        systemProperty 'speedruns.test.legacyServerSha1', compat1888ServerSha1
+        systemProperty 'speedruns.test.legacyServerSha256', compat1888ServerSha256
+        if (profile.vfp) {
+            classpath += files(compat1888VfpJar)
+            systemProperty 'speedruns.test.viaFabricPlusJar', compat1888VfpJar.absolutePath
+        }
+        outputs.upToDateWhen { false }
+        doFirst {
+            delete runDir
+            delete metadataDir
+            delete junitDir
+            runDir.mkdirs()
+            metadataDir.mkdirs()
+            junitDir.mkdirs()
+            def apiPort = compat1888LoopbackPort.call()
+            def legacyPort = compat1888LoopbackPort.call()
+            if (apiPort == legacyPort) legacyPort = compat1888LoopbackPort.call()
+            systemProperty 'speedruns.test.apiPort', apiPort.toString()
+            systemProperty 'speedruns.test.legacyPort', legacyPort.toString()
+            def configDir = new File(runDir, 'config')
+            configDir.mkdirs()
+            new File(configDir, 'librium-speedruns.json').text = groovy.json.JsonOutput.toJson([
+                    site: "http://127.0.0.1:${apiPort}",
+                    api: "http://127.0.0.1:${apiPort}/speedruns",
+                    refreshToken: ""
+            ])
+            new File(configDir, 'librium-speedruns-state.json').delete()
+            new File(metadataDir, 'ports.json').text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
+                    apiPort: apiPort, legacyServerPort: legacyPort, loopbackOnly: true
+            ]))
+        }
+    }
+    def stageTaskName = 'stageCompat1888' + profile.key.substring(0, 1).toUpperCase() + profile.key.substring(1) + 'Results'
+    def stageTask = tasks.register(stageTaskName) {
+        group = 'verification'
+        description = "Stages compat1888 ${profile.key} logs, PNGs and metadata into build/ci."
+        doLast {
+            def ci = layout.buildDirectory.dir('ci').get().asFile
+            ['logs', 'screenshots', 'crash-reports'].each { name ->
+                def source = new File(runDir, name)
+                if (source.exists()) {
+                    def target = new File(ci, "${name}/compat1888/${profile.key}")
+                    delete(target)
+                    target.mkdirs()
+                    copy { from source; into target }
+                }
+            }
+            def targetMetadata = new File(ci, "logs/metadata/compat1888/${profile.key}")
+            delete(targetMetadata)
+            targetMetadata.mkdirs()
+            if (metadataDir.exists()) copy { from metadataDir; into targetMetadata }
+            new File(targetMetadata, 'session.json').text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
+                    minecraftVersion: project.minecraft_version,
+                    modVersion: project.version,
+                    loaderVersion: project.loader_version,
+                    fabricApiVersion: project.fabric_api_version,
+                    suite: profile.suite,
+                    compatMode: profile.mode,
+                    profile: profile.key,
+                    legacyServerVersion: compat1888ServerVersion,
+                    legacyServerJarSha1: compat1888ServerSha1,
+                    viaFabricPlusVersion: profile.vfp ? compat1888VfpVersion : '',
+                    viaFabricPlusSha256: profile.vfp ? compat1888VfpSha256 : '',
+                    viaFabricPlusRuntimeTestOnly: profile.vfp,
+                    javaVersion: System.getProperty('java.version'),
+                    runDirectory: "build/run/${project.minecraft_version}/${profile.runName}",
+                    productionApiAllowed: false,
+                    loopbackOnly: true
+            ]))
+        }
+    }
+    tasks.named(runTaskName, JavaExec).configure { finalizedBy stageTask }
+    tasks.register(profile.testTask) {
+        group = 'verification'
+        description = "Runs compat1888 ${profile.key} GameTest (${profile.title}) in an isolated real Minecraft process."
+        dependsOn tasks.named(runTaskName)
+    }
+    if (profile.key == 'direct') {
+        tasks.named('runClientCompat1888Vfp').configure { mustRunAfter tasks.named(runTaskName) }
+        tasks.named('runClientCompat1888Legacy').configure { mustRunAfter tasks.named(runTaskName) }
+    }
+}
+
+tasks.register('clientCompat1888Test') {
+    group = 'verification'
+    description = 'Runs the opt-in 26.4.1 -> vanilla 1.8.8 direct control, VFP diamond E2E and legacy grass normalization profiles sequentially.'
+    dependsOn tasks.named('clientCompat1888DirectTest')
+    dependsOn tasks.named('clientCompat1888VfpTest')
+    dependsOn tasks.named('clientCompat1888LegacyTest')
+}
+tasks.named('clientCompat1888VfpTest').configure { mustRunAfter tasks.named('clientCompat1888DirectTest') }
+tasks.named('clientCompat1888LegacyTest').configure { mustRunAfter tasks.named('clientCompat1888VfpTest') }
+tasks.named('runClientCompat1888Legacy').configure { mustRunAfter tasks.named('runClientCompat1888Vfp') }
 
 // configure the maven publication
 publishing {

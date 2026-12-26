@@ -133,9 +133,9 @@ public class RunScreen extends CompatScreen {
             g.setTooltipForNextFrame(Component.literal(tooltip),mx,my);
         }
         g.centeredText(font,"Цель: получить предмет",width/2,top+78,0xffdddddd);
-        var item=TargetItem.resolve(run.targetId());
+        var item=TargetItem.resolve(run.targetId(),run.version());
         drawTarget(g, item, width/2-8, top+92);
-        g.centeredText(font,TargetItem.name(run.targetId(),run.targetName()),width/2,top+111,0xffffdd66);
+        g.centeredText(font,TargetItem.name(run.targetId(),run.targetName(),run.version()),width/2,top+111,0xffffdd66);
         long seconds=run.elapsedMilliseconds()/1000;
         String version=item==Items.AIR?"Предмет отсутствует в этой версии Minecraft":run.status().equals("running")?String.format("Пауза %02d:%02d:%02d • смерть/отмена — сброс",seconds/3600,seconds/60%60,seconds%60):"Смерть или отмена сбрасывают попытку";
         g.centeredText(font,version,width/2,top+124,0xffaaaaaa);

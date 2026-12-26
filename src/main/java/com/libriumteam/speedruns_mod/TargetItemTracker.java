@@ -72,10 +72,11 @@ public final class TargetItemTracker {
 
     /** Pure aggregation used by both the production adapter and inventory tests. */
     public static int count(List<InventorySlot> slots, String wantedItemId) {
-        if (slots == null || wantedItemId == null || wantedItemId.isBlank()) return 0;
+        if (slots == null || !TargetIdentity.isUsableInventoryTarget(wantedItemId)) return 0;
         long total = 0;
         for (InventorySlot slot : slots) {
-            if (slot == null || !wantedItemId.equals(slot.itemId())) continue;
+            if (slot == null || !TargetIdentity.isUsableInventoryTarget(slot.itemId())
+                    || !wantedItemId.equals(slot.itemId())) continue;
             total += slot.count();
             if (total >= Integer.MAX_VALUE) return Integer.MAX_VALUE;
         }

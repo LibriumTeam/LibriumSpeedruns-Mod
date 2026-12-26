@@ -560,7 +560,7 @@ final class VisualMatrix {
             collectButton(buttons, client, "Обновить задание", true, true, guiWidth, guiHeight);
             collectButton(buttons, client, "Сбросить", false, true, guiWidth, guiHeight);
             collectButton(buttons, client, Component.translatable("gui.back").getString(), true, true, guiWidth, guiHeight);
-            String displayName = TargetItem.name(service.targetId(), service.targetName()).getString();
+            String displayName = TargetItem.name(service.targetId(), service.targetName(), service.version()).getString();
             require(!displayName.isBlank(), "target name is empty");
             if ("card-diamond".equals(scenario.id())) {
                 String expected = "ru_ru".equals(env.locale()) ? "Алмаз" : "Diamond";
@@ -569,7 +569,7 @@ final class VisualMatrix {
             if ("card-unknown".equals(scenario.id())) {
                 require(displayName.contains("definitely_not_a_real_item"), "unknown target id fallback missing: " + displayName);
             }
-            boolean missingItem = TargetItem.resolve(service.targetId()) == Items.AIR;
+            boolean missingItem = TargetItem.resolve(service.targetId(), service.version()) == Items.AIR;
             String status = missingItem
                     ? "Предмет отсутствует в этой версии Minecraft"
                     : "Смерть или отмена сбрасывают попытку";

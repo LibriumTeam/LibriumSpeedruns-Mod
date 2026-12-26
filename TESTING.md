@@ -16,7 +16,7 @@
 
 | Режим | Задачи | Что проверяется |
 |---|---|---|
-| Quick | `assemble`, `test` | Сборка JAR и 133 модульных/контрактных JUnit-теста; клиент не запускается. |
+| Quick | `assemble`, `test` | Сборка JAR и 138 модульных/контрактных JUnit-тестов; клиент не запускается. |
 | Standard | `assemble`, `test`, `integrationTest`, `clientSmokeTest` | Локальный HTTP API, реальный Minecraft выбранной версии (26.3 или 26.4.1) и обязательный сквозной игровой сценарий. |
 | Full | `assemble`, `test`, `integrationTest`, `clientFullTest`, `clientRestartMenuTest`, `jacocoTestReport` | Standard-проверки в одном клиентском процессе, второй процесс E2E-16/18, воспроизводимая visual matrix и совокупное покрытие. |
 
@@ -39,7 +39,25 @@
 - Предварительный Full 26.4.1 на рабочей (dirty) ревизии: `20261226T032451217Z-711884`, [summary.md](../speedruns-release-artifacts/04-compatibility/librium-speedruns/20261226T032451217Z-711884/summary.md), 215/215, `clientFullTest` 144,10 с + `clientRestartMenuTest` 37,42 с; [runtime-menu.json](../speedruns-release-artifacts/04-compatibility/librium-speedruns/20261226T032451217Z-711884/26.4.1/logs/client/metadata/runtime-menu.json) подтверждает Mod Menu 22.0.0-rc.3, [visual-matrix.json](../speedruns-release-artifacts/04-compatibility/librium-speedruns/20261226T032451217Z-711884/26.4.1/logs/client/metadata/visual-matrix.json) — 28 ячеек без ошибок. Финальный Full на чистой ревизии по матрице 26.3 + 26.4.1 выполняет этап 5 после ревью и коммита.
 - Первый красный Standard 26.4.1 (`20261226T031759718Z-d7a783`, 158/159): Loom-ран `clientGameTest` ещё использовал общий `build/run/clientGameTest` с сохранённой refresh-конфигурацией прошлого запуска, поэтому кнопка называлась «Проверить аккаунт» вместо «Привязать аккаунт». Исправлено разделением версионных run-каталогов; после этого Standard и Full зелёные.
 
-## Модульные и контрактные тесты — 133
+## Opt-in профиль vanilla 1.8.8 (Minecraft 26.4.1 + ViaFabricPlus 5.2.2)
+
+Изолированный клиентский профиль проверяет подключение современного клиента 26.4.1 + Fabric Loader 0.20.1 к официальному vanilla dedicated server 1.8.8 без VFP (отрицательный контроль) и с runtime-only ViaFabricPlus 5.2.2 (protocol 47). Обычные `Quick`/`Standard`/`Full` задачи VFP не загружают, релизный JAR тестовых классов и VFP не содержит. Зависимости скачиваются из официальных URL в `build/compat1888/downloads` (или `-Pspeedruns.compatCacheDir=<existing>`) с проверкой pinned SHA-256/SHA-1/size перед запуском. Запуск только на loopback, тестовые данные и порты уникальны для каждого прогона, серверный процесс останавливается только созданный тестом.
+
+```powershell
+# из Minecraft-Mod-CI; ReportDir опционален
+.\test.ps1 -Project '<path-to-speedruns-release>' -Mode standard -Version 26.4.1 -Scenario COMPAT-1888
+.\test.ps1 -Project '<path-to-speedruns-release>' -Mode standard -Version 26.4.1 -Scenario COMPAT-1888-LEGACY
+
+# прямой запуск Gradle-задач (нужен JDK 26 и -P аргументы версии 26.4.1)
+./gradlew.bat --no-configuration-cache clientCompat1888DirectTest clientCompat1888VfpTest clientCompat1888LegacyTest
+```
+
+- `COMPAT-1888`: direct control (без VFP → `DisconnectedScreen`), VFP diamond card/start/negative `stone 1 3` → modern `diorite` + finish, и legacy `minecraft:grass` 1.8.8 `2:0` → modern `grass_block` с server `targetId=minecraft:grass`.
+- `COMPAT-1888-LEGACY`: быстрый отдельный зелёный прогон legacy grass (`clientCompat1888LegacyTest`).
+- Правило клиентской идентичности: только для стабильных каталожных версий `1.8…1.12` (включая патчи, без snapshot/pre-release) `minecraft:grass` отображается в `minecraft:grass_block`; backend `targetId`/finish JSON не переписываются. Пустая/невалидная/неизвестная версия и `1.13+` алиас не применяют; диоритовая плита, diamond, `short_grass`/air/неизвестные id не подменяют цель.
+- VFP 5.2.2 SHA-256 `2b31db83c5768d4ece66dd920d00e7c127ca1d1bb3a7d3ffe729def3b7647d7b`; vanilla 1.8.8 server SHA-1 `5fafba3f58c40dc51b5c3ca72a98f62dfdae1db7` (SHA-256 `39aef720dc5309476f56f2e96a516f3dd3041bbbf442cbfd47d63acbd06af31e`).
+
+## Модульные и контрактные тесты — 138
 
 `src/test/java`, JUnit Jupiter 5.13.4. Каждый ID из ТЗ — отдельный JUnit-тест или параметризованный набор с tag для `-Scenario`.
 
@@ -50,6 +68,7 @@
 | Состояние испытания | `SpeedrunRunTest` | RUN-01…18 |
 | Таймер | `RunTimerTest` | TIME-01…11 |
 | Инвентарь и цель | `TargetItemTrackerTest` | ITEM-01…12 |
+| Клиентская идентичность цели | `TargetIdentityTest` | legacy grass boundaries, empty/invalid version, short_grass/air/unknown, diorite_slab/diamond |
 | Политика миров | `ConnectionTransitionPolicyTest` | CON-01…09 |
 | Realtime-протокол, backoff, dedupe, UI-политика | `RealtimePolicyTest` | контракт текущего WebSocket |
 
