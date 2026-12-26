@@ -50,7 +50,7 @@
 
 `src/gametest` — отдельный тестовый мод `speedruns-mod-gametest`, загружаемый Loom только в `runClientGameTest`. Используются Fabric Client GameTest 6.0.12 из Fabric API 0.166.0+26.3, Minecraft 26.3, Loader 0.20.1, Java 25+ (фактически JDK 26.0.1).
 
-До стартовой инициализации продукта Gradle записывает в `build/run/clientGameTest/config/librium-speedruns.json` только `http://127.0.0.1:48731/speedruns` и пустой refresh token. Общего `.minecraft` и production API нет. Тестовый HTTP-стенд не поддерживает WebSocket: после входа realtime-клиент получает отказ upgrade и переходит в ручной режим, не влияя на REST-сценарий.
+До стартовой инициализации продукта Gradle записывает в `build/run/clientGameTest/config/librium-speedruns.json` только `http://127.0.0.1:48731/speedruns` и пустой refresh token. Общего `.minecraft` и production API нет. В Standard тестовый HTTP-стенд остаётся чистым HTTP fallback без WebSocket: после входа realtime-клиент получает отказ upgrade 404, переходит в `MANUAL_SYNC` и не переподключается (`WS-01`), не влияя на REST-сценарий. В Full тот же stateful HTTP-фикстур после Standard flow переносится на случайный loopback-порт, а на порту API поднимается тестовый Netty-фронтенд с `WebSocketServerProtocolHandler`: обычные HTTP-запросы проксируются к фикстуру, `/speedruns/realtime` обслуживает настоящий WebSocket. Это только тестовый код вне релизного JAR.
 
 ### Smoke и корректное завершение
 
@@ -68,6 +68,25 @@
 Одна реальная сессия выполняет цепочку: вход в раздел без аккаунта; получение кода от локального API; подтверждение на фикстуре и настоящий клик проверки; появление имени пользователя; загрузка карточки задания; запуск временного dedicated server на `127.0.0.1:25575`; реальное подключение штатной кнопкой; подтверждённый старт и HUD; рост монотонного таймера; выдача `minecraft:dirt` командой серверу не завершает забег; выдача `minecraft:diamond` через настоящее игровое состояние вызывает ровно один finish; уведомление «Предмет получен» и отсутствие повторного finish после ожидания.
 
 Проверки таймера и HUD используют реальные тики, но не ждут 30-секундный heartbeat. UI-взаимодействие идёт через Fabric TestInput: GUI-координаты переводятся в физические пиксели, а номер левой кнопки учитывает нумерацию Minecraft 26.3 с единицы. Открытие системного браузера при привязке отключено только в тестовом процессе внедрением no-op в `LibriumService.UriBrowser`; авторизация и UI выполняются штатно.
+
+### Realtime WebSocket loopback в Full — WS-01…15
+
+`WS-01` выполняется в Standard/Full на чистом HTTP-фикстуре и фиксирует отказ upgrade 404, `MANUAL_SYNC` и отсутствие автопереподключения. В Full после него тот же тестовый аккаунт и состояние фикстура сохраняются за loopback-фронтендом Netty; реальный Minecraft-клиент проверяет:
+
+- `WS-02` — handshake с `Authorization: Bearer …` только в заголовке, URL `/speedruns/realtime` без query/токена, `client.hello` v1 с версиями и именем устройства;
+- `WS-03` — `connection.ready` запускает REST `GET /mod/runs/current` и загружает выданное задание;
+- `WS-04` — `run.changed` обновляет задание через REST;
+- `WS-05` — `run.cancelled` очищает отменённое задание через REST;
+- `WS-06` — `client.open_run` перечитывает задание по REST, открывает `RunScreen` и отправляет `client.command_ack` со статусом `opened`;
+- `WS-07` — дословный повтор того же `eventId` после закрытия экрана не открывает экран снова, не делает второй ACK и REST-запрос;
+- `WS-08` — аварийный обрыв TCP даёт переподключение, повторный `client.hello`, `connection.ready` и актуальное задание по REST;
+- `WS-09/10` — событие `connection.superseded` сохраняет сессию, останавливает автопереподключение и продолжается только по явному клику «Подключить этот клиент»;
+- `WS-11/12` — close code `4000` так же останавливает автоподключение и требует явного resume;
+- `WS-13` — close code `4002` отзывает сессию, очищает память и сохранённый refresh token, не переподключается без новой привязки;
+- `WS-14` — новая привязка через UI создаёт новую сессию и ровно одно новое WebSocket-соединение;
+- `WS-15` — событие `connection.revoked` очищает сессию и не допускает reconnect без новой привязки.
+
+Наблюдаемые счётчики и безопасные метаданные (без токенов, заголовков и тел запросов) пишутся в `logs/client/metadata/realtime-log-full.json` и строку лога `Realtime loopback observations: …`. PNG ключевых состояний: `ws-02-handshake-hello`, `ws-03-connected-ready`, `ws-04-run-changed`, `ws-05-run-cancelled`, `ws-06-open-run-ack`, `ws-07-duplicate-open-run-ignored`, `ws-08-reconnected-run`, `ws-09-superseded`, `ws-10-resumed-connected`, `ws-11-superseded-4000`, `ws-12-resumed-4000`, `ws-13-revoked-4002`, `ws-14-rebound-connected`, `ws-15-revoked-event`.
 
 ### Визуальный baseline Full
 
@@ -121,7 +140,7 @@
 | E2E-16 сохранённая авторизация после перезапуска | State machine и хранилище покрыты; повторный запуск клиента с тем же refresh token не автоматизирован. |
 | E2E-17 выход из аккаунта | Logout/отзыв покрыты интеграционно; кнопка «Отвязать аккаунт» в GameTest не нажималась. |
 | E2E-18/19 Mod Menu и без него | Smoke выполнен без установленного Mod Menu. Наличие/отсутствие и экран настроек Mod Menu не проверялись в двух конфигурациях. |
-| WebSocket в реальном клиенте | Покрыты чистые протокол/backoff/dedupe/UI-политики. Реальный loopback WebSocket, лимит одного соединения, supersede/revoke/reconnect/ACK в GameTest не подняты; HTTP-стенд намеренно отклоняет upgrade. |
+| WebSocket в реальном клиенте | Full проверяет настоящий клиентский транспорт через тестовый loopback Netty WebSocket и REST-фикстур: WS-01…15 покрывают handshake, `client.hello`, REST sync, ACK, dedupe, reconnect, supersede 4000, revoke 4002/событие и новую привязку. Production `wss`/TLS, реальный backend и ветка `connection.revoked` с `reason=access_expired` (refresh + reconnect) в этом контуре не проверялись. |
 | Визуальные Full-проверки | Сохранён только baseline 854×480. 1280×720, 1920×1080, несколько GUI Scale, русский/английский, длинные строки и resize после открытия экранов автоматически не проверялись. |
 | Скриншоты смерти, ошибок, Mod Menu | Не создавались; перечисленные выше PNG не охватывают эти состояния. |
 

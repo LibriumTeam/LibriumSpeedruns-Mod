@@ -37,7 +37,7 @@ import java.util.regex.Pattern;
  * Nothing in this class is included in the production mod JAR.
  */
 public final class LocalLibriumBackend implements AutoCloseable {
-    public record RecordedRequest(String method, String path, Map<String, String> headers, String body, int status) {}
+    public record RecordedRequest(String method, String path, String query, Map<String, String> headers, String body, int status) {}
     public record Scenario(String address, String targetId, String targetName, String projectName, String version) {
         public static Scenario diamond() { return new Scenario("127.0.0.1:25575", "minecraft:diamond", "Алмаз", "Test Survival", "26.3"); }
     }
@@ -107,6 +107,8 @@ public final class LocalLibriumBackend implements AutoCloseable {
         }
     }
     public synchronized void restart() { if (server == null) start(port); }
+    /** Test-only: move the HTTP fixture to an ephemeral loopback port while keeping sessions and run state. */
+    public synchronized int relocateToRandomPort() { stop(); start(0); return port; }
     @Override public synchronized void close() { stop(); }
 
     public synchronized void failNext(String pathSuffix, int status, String code) { faults.add(new Fault(pathSuffix, FaultKind.STATUS, status, code, null, 0)); }
@@ -143,6 +145,21 @@ public final class LocalLibriumBackend implements AutoCloseable {
     public synchronized String currentAccessToken() { return currentSession == null ? "" : currentSession.access; }
     public synchronized String currentRefreshToken() { return currentSession == null ? "" : currentSession.refresh; }
     public synchronized void revokeCurrentSession() { if (currentSession != null) currentSession.revoked = true; }
+    /** Test-only helper for realtime handshake validation without exposing the token to logs. */
+    public synchronized boolean isCurrentAccessToken(String token) {
+        return token != null && !token.isBlank() && currentSession != null && !currentSession.revoked && currentSession.access.equals(token);
+    }
+    /** Test-only credential leak detector for request URLs; never returns the credential itself. */
+    public synchronized boolean containsCredential(String value) {
+        if (value == null || value.isEmpty()) return false;
+        if (currentSession != null && (value.contains(currentSession.access) || value.contains(currentSession.refresh))) return true;
+        for (Session session : accessSessions.values()) if (!session.access.isEmpty() && value.contains(session.access)) return true;
+        for (Session session : refreshSessions.values()) if (!session.refresh.isEmpty() && value.contains(session.refresh)) return true;
+        for (Session session : spentRefresh.values()) if (!session.refresh.isEmpty() && value.contains(session.refresh)) return true;
+        return false;
+    }
+    /** Test-only: simulate the backend cancelling/removing the current assignment (REST then returns NO_ACTIVE_RUN). */
+    public synchronized void cancelCurrentRun() { currentRun = null; }
 
     private Fault takeFault(String relativePath) {
         var iterator = faults.iterator();
@@ -151,7 +168,7 @@ public final class LocalLibriumBackend implements AutoCloseable {
     }
 
     private void handle(HttpExchange exchange) throws IOException {
-        String method = exchange.getRequestMethod(), fullPath = exchange.getRequestURI().getPath();
+        String method = exchange.getRequestMethod(), fullPath = exchange.getRequestURI().getPath(), query = exchange.getRequestURI().getRawQuery();
         String prefix = "/speedruns"; String relative = fullPath.startsWith(prefix) ? fullPath.substring(prefix.length()) : fullPath;
         String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
         Map<String, String> headers = new LinkedHashMap<>();
@@ -159,14 +176,14 @@ public final class LocalLibriumBackend implements AutoCloseable {
         Fault fault;
         synchronized (this) { fault = takeFault(relative); }
         if (fault != null && fault.kind == FaultKind.DELAY) { try { Thread.sleep(fault.delayMillis); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); exchange.close(); return; } }
-        if (fault != null && fault.kind == FaultKind.DROP_BEFORE) { record(method, fullPath, headers, body, 0); exchange.close(); return; }
-        if (fault != null && fault.kind == FaultKind.STATUS) { send(exchange, method, fullPath, headers, body, fault.status, error(fault.code == null || fault.code.isBlank() ? "INJECTED_" + fault.status : fault.code, "injected failure"), fault.status); return; }
-        if (fault != null && fault.kind == FaultKind.RAW) { sendRaw(exchange, method, fullPath, headers, body, fault.status, fault.raw); return; }
+        if (fault != null && fault.kind == FaultKind.DROP_BEFORE) { record(method, fullPath, query, headers, body, 0); exchange.close(); return; }
+        if (fault != null && fault.kind == FaultKind.STATUS) { send(exchange, method, fullPath, query, headers, body, fault.status, error(fault.code == null || fault.code.isBlank() ? "INJECTED_" + fault.status : fault.code, "injected failure"), fault.status); return; }
+        if (fault != null && fault.kind == FaultKind.RAW) { sendRaw(exchange, method, fullPath, query, headers, body, fault.status, fault.raw); return; }
         Reply reply;
         try { synchronized (this) { reply = route(method, relative, headers, body); } }
         catch (ApiProblem problem) { reply = new Reply(problem.status, error(problem.code, problem.code)); }
         catch (RuntimeException invalid) { reply = new Reply(500, error("INTERNAL_FIXTURE_ERROR", invalid.getClass().getSimpleName())); }
-        if (fault != null && fault.kind == FaultKind.DROP_AFTER) { record(method, fullPath, headers, body, 0); exchange.close(); return; }
+        if (fault != null && fault.kind == FaultKind.DROP_AFTER) { record(method, fullPath, query, headers, body, 0); exchange.close(); return; }
         TokenLatch latch = null;
         if (relative.equals("/mod/auth/token")) {
             synchronized (this) {
@@ -178,13 +195,13 @@ public final class LocalLibriumBackend implements AutoCloseable {
             try { latch.gate.await(LATCH_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS); }
             catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
         }
-        send(exchange, method, fullPath, headers, body, reply.status, reply.body, reply.status);
+        send(exchange, method, fullPath, query, headers, body, reply.status, reply.body, reply.status);
     }
 
-    private synchronized void record(String method, String path, Map<String, String> headers, String body, int status) { journal.add(new RecordedRequest(method, path, Map.copyOf(headers), body, status)); }
-    private void send(HttpExchange exchange, String method, String path, Map<String, String> headers, String body, int status, JsonObject json, int recordedStatus) throws IOException { sendRaw(exchange, method, path, headers, body, status, json.toString()); }
-    private void sendRaw(HttpExchange exchange, String method, String fullPath, Map<String, String> headers, String body, int status, String raw) throws IOException {
-        record(method, fullPath, headers, body, status);
+    private synchronized void record(String method, String path, String query, Map<String, String> headers, String body, int status) { journal.add(new RecordedRequest(method, path, query, Map.copyOf(headers), body, status)); }
+    private void send(HttpExchange exchange, String method, String path, String query, Map<String, String> headers, String body, int status, JsonObject json, int recordedStatus) throws IOException { sendRaw(exchange, method, path, query, headers, body, status, json.toString()); }
+    private void sendRaw(HttpExchange exchange, String method, String fullPath, String query, Map<String, String> headers, String body, int status, String raw) throws IOException {
+        record(method, fullPath, query, headers, body, status);
         byte[] bytes = raw.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8"); exchange.getResponseHeaders().set("Cache-Control", "no-store");
         try { exchange.sendResponseHeaders(status, bytes.length); exchange.getResponseBody().write(bytes); } catch (IOException ignored) { } finally { exchange.close(); }

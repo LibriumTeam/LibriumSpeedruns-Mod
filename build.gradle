@@ -184,6 +184,11 @@ def stageClientResults = tasks.register('stageClientResults') {
 			if (source.exists()) copy { from source; into target }
 		}
 		def metadata = new File(ci, 'logs/metadata'); metadata.mkdirs()
+		def clientMetadata = layout.buildDirectory.dir('ci/client-metadata').get().asFile
+		["game-checks-${requestedGameSuite}.json", 'realtime-log-full.json'].each { fileName ->
+			def sourceFile = new File(clientMetadata, fileName)
+			if (sourceFile.exists()) copy { from sourceFile; into metadata }
+		}
 		new File(metadata, 'session.json').text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
 			minecraftVersion: project.minecraft_version,
 			suite: requestedGameSuite,
