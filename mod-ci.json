@@ -301,6 +301,104 @@
         "26.3"
       ]
     },
+    "AUTH-15": {
+      "name": "AUTH-15 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "AUTH-16": {
+      "name": "AUTH-16 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "AUTH-17": {
+      "name": "AUTH-17 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "AUTH-18": {
+      "name": "AUTH-18 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "AUTH-19": {
+      "name": "AUTH-19 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "AUTH-20": {
+      "name": "AUTH-20 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
+    "AUTH-21": {
+      "name": "AUTH-21 automated verification",
+      "modes": [
+        "quick",
+        "standard",
+        "full"
+      ],
+      "tasks": [
+        "test"
+      ],
+      "versions": [
+        "26.3"
+      ]
+    },
     "CFG-01": {
       "name": "CFG-01 automated verification",
       "modes": [

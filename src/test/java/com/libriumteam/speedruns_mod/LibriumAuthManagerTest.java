@@ -216,4 +216,101 @@ class LibriumAuthManagerTest {
         assertEquals(LibriumAuthManager.State.DEVICE_LIMIT_REACHED, requestFailure.state());
         assertTrue(requestFailure.beginDeviceAuthorization() > 0, "limit can be retried after freeing a device");
     }
+
+    @Test @Tag("AUTH-15") @DisplayName("AUTH-15 refresh-only restore carries no fake access or expiry")
+    void refreshOnlyRestore() {
+        assertTrue(auth.restoreRefreshOnly("refresh-1"));
+        assertEquals(LibriumAuthManager.State.AUTHENTICATED, auth.state());
+        assertTrue(auth.hasStoredSession());
+        assertTrue(auth.hasRefresh());
+        assertFalse(auth.accessTokenUsable(), "refresh-only session has no usable access token");
+        assertTrue(auth.needsAccessRefresh(), "refresh-only session must refresh before its first call");
+        assertEquals("", auth.accessToken(), "no access token is fabricated");
+        assertEquals(0L, auth.accessExpiresAtMillis(), "no access expiry is fabricated");
+        assertEquals("refresh-1", auth.refreshToken());
+
+        assertFalse(auth.restoreRefreshOnly(""), "blank refresh is rejected");
+        assertFalse(auth.restoreRefreshOnly(null), "null refresh is rejected");
+    }
+
+    @Test @Tag("AUTH-16") @DisplayName("AUTH-16 a stale refresh response is discarded but a current one establishes access")
+    void staleRotationIsDiscarded() {
+        assertTrue(auth.restoreRefreshOnly("refresh-1"));
+        long generation = auth.generation();
+        // A refresh answering an older generation (e.g. after logout) must not save tokens.
+        auth.logout();
+        assertFalse(auth.rotateTokens(generation, new LibriumAuthManager.Tokens("access-2", "refresh-2", 900, 7_776_000)));
+        assertFalse(auth.hasStoredSession());
+
+        // The same refresh-only session, refreshed on its current generation, becomes usable.
+        assertTrue(auth.restoreRefreshOnly("refresh-3"));
+        long current = auth.generation();
+        assertTrue(auth.rotateTokens(current, new LibriumAuthManager.Tokens("access-4", "refresh-4", 900, 7_776_000)));
+        assertTrue(auth.accessTokenUsable());
+        assertEquals("access-4", auth.accessToken());
+    }
+
+    @Test @Tag("AUTH-17") @DisplayName("AUTH-17 a transport failure releases the in-flight poll so retry works")
+    void transportFailureReleasesPoll() {
+        awaiting();
+        var ticket = pollAt(5_000, false);
+        assertNotNull(ticket);
+        assertNull(auth.beginPoll(true), "overlapping poll must stay blocked while in flight");
+        auth.releasePoll(ticket); // no server result arrived
+        now.addAndGet(5_000); // next interval elapses
+        var retry = auth.beginPoll(false);
+        assertNotNull(retry, "in-flight poll must be released so the next interval can poll again");
+        assertEquals("device-secret", retry.deviceCode());
+    }
+
+    @Test @Tag("AUTH-18") @DisplayName("AUTH-18 rate limit schedules the next poll 30s out and keeps the challenge")
+    void rateLimitBackoff() {
+        awaiting();
+        var ticket = pollAt(5_000, false);
+        assertTrue(auth.completePoll(ticket, LibriumAuthManager.PollResult.rateLimited(30_000)));
+        assertEquals(LibriumAuthManager.State.AWAITING_APPROVAL, auth.state());
+        assertEquals("RATE_LIMITED", auth.lastError());
+        assertNotNull(auth.challenge());
+        assertEquals(now.get() + 30_000, auth.challenge().nextPollAtMillis());
+        now.addAndGet(29_999);
+        assertNull(auth.beginPoll(false), "poll must stay gated during the rate-limit backoff");
+        now.addAndGet(1);
+        assertNotNull(auth.beginPoll(false), "poll is due exactly after the backoff");
+    }
+
+    @Test @Tag("AUTH-19") @DisplayName("AUTH-19 a manual check polls immediately before the scheduled interval")
+    void manualCheckForcesImmediatePoll() {
+        awaiting();
+        assertNull(auth.beginPoll(false), "scheduled poll is not due yet");
+        var manual = auth.beginPoll(true);
+        assertNotNull(manual, "a manual check must not wait for the interval");
+        assertEquals("device-secret", manual.deviceCode());
+    }
+
+    @Test @Tag("AUTH-20") @DisplayName("AUTH-20 only the first manual check bypasses the interval; later checks are gated")
+    void secondManualCheckIsGated() {
+        awaiting();
+        var first = auth.beginPoll(true);
+        assertNotNull(first);
+        assertTrue(auth.completePoll(first, LibriumAuthManager.PollResult.pending()));
+        assertNull(auth.beginPoll(true), "a second manual check must respect the interval");
+        now.addAndGet(5_000);
+        assertNotNull(auth.beginPoll(true), "after the interval a manual check is allowed again");
+    }
+
+    @Test @Tag("AUTH-21") @DisplayName("AUTH-21 access expiry keeps the 15s margin and the 60s WS refresh lead")
+    void accessExpiryMargins() {
+        assertTrue(auth.restore(TOKENS));
+        long expiry = auth.accessExpiresAtMillis();
+        assertEquals(1_000_000L + 885_000L, expiry, "900s token minus 15s margin");
+        now.set(expiry - 60_000L - 1);
+        assertFalse(auth.needsAccessRefresh());
+        now.set(expiry - 60_000L);
+        assertTrue(auth.needsAccessRefresh());
+        assertTrue(auth.accessTokenUsable());
+        now.set(expiry - 1);
+        assertTrue(auth.accessTokenUsable());
+        now.set(expiry);
+        assertFalse(auth.accessTokenUsable(), "REST refresh triggers exactly at the 15s-margin expiry");
+    }
 }

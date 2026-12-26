@@ -105,6 +105,36 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
             // Keep OS browser launch out of automation; device authorization and UI still run normally.
             browserField.set(service, (LibriumService.UriBrowser) uri -> { });
 
+            evidence.check("FLOW-LATE-POLL", "Cancelled poll response does not establish a session or nickname", () -> {
+                ButtonInfo entry = context.computeOnClient(client -> findButton(client.gui.screen(), "Librium Speedruns", client));
+                require(entry != null && entry.active, "title entry unavailable");
+                click(context, entry);
+                context.waitForScreen(LibriumScreen.class);
+                clickLabel(context, "Привязать аккаунт");
+                context.waitForScreen(LinkAccountScreen.class);
+                context.waitFor(client -> api.requests("/mod/auth/device").size() == 1 && !service.code().isEmpty(), 400);
+                String userCode = service.code();
+                api.approve(userCode, true);
+                api.latchNextTokenResponse();
+                clickLabel(context, "Проверить подтверждение");
+                boolean reached;
+                try { reached = api.awaitLatchedTokenRequest(2_000L); }
+                catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); reached = false; }
+                require(reached, "poll request did not reach the local API");
+                context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+                context.waitForScreen(LibriumScreen.class);
+                api.releaseLatchedTokenResponse();
+                context.waitFor(client -> !service.busy, 200);
+                context.waitTicks(5);
+                require(!service.hasStoredSession(), "cancelled poll must not establish a session");
+                require(service.nickname.isEmpty(), "cancelled poll must not set nickname");
+                assertEqualsCount(0, api.requests("/mod/auth/me").size(), "account query after cancelled poll");
+                require(api.requests("/mod/auth/token").size() == 1, "expected one held token poll");
+                context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+                context.waitForScreen(TitleScreen.class);
+                context.waitTicks(2);
+            });
+
             evidence.check("FLOW-01", "Open Librium section while unauthenticated", () -> {
                 ButtonInfo entry = context.computeOnClient(client -> findButton(client.gui.screen(), "Librium Speedruns", client));
                 require(entry != null && entry.active, "title entry unavailable");
@@ -113,20 +143,22 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
                 context.waitFor(client -> findButton(client.gui.screen(), "Привязать аккаунт", client) != null);
             });
             evidence.check("FLOW-02", "Start pairing and receive one-time code from local API", () -> {
+                int expectedDevices = api.requests("/mod/auth/device").size() + 1;
                 clickLabel(context, "Привязать аккаунт");
                 context.waitForScreen(LinkAccountScreen.class);
-                context.waitFor(client -> api.requests("/mod/auth/device").size() == 1 && !service.code.isEmpty(), 400);
-                require(!service.code.isEmpty(), "one-time user code was not received");
+                context.waitFor(client -> api.requests("/mod/auth/device").size() == expectedDevices && !service.code().isEmpty(), 400);
+                require(!service.code().isEmpty(), "one-time user code was not received");
                 require(!service.hasStoredSession(), "unapproved device must not have a session");
                 context.takeScreenshot("03-account-linking");
             });
             evidence.check("FLOW-03", "Backend approval produces authorized user in real UI", () -> {
                 api.approve(api.latestUserCode(), true);
+                int expectedTokens = api.requests("/mod/auth/token").size() + 1;
                 clickLabel(context, "Проверить подтверждение");
                 context.waitFor(client -> service.nickname.equals("TestRunner") && !service.busy, 400);
                 context.waitFor(client -> findButton(client.gui.screen(), "Готово", client) != null, 100);
                 context.takeScreenshot("04-account-linked");
-                assertEqualsCount(1, api.requests("/mod/auth/token").size(), "token exchange count");
+                assertEqualsCount(expectedTokens, api.requests("/mod/auth/token").size(), "token exchange count");
                 assertEqualsCount(1, api.requests("/mod/auth/me").size(), "account read count");
                 require(api.requests("/mod/auth/me").get(0).headers().getOrDefault("authorization", "").startsWith("Bearer lsa_"), "account request was not bearer-authenticated");
             });

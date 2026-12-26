@@ -23,8 +23,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -56,6 +58,12 @@ public final class LocalLibriumBackend implements AutoCloseable {
         final Map<String, Receipt> receipts = new HashMap<>();
         Run(String id, Scenario scenario) { this.id = id; address = scenario.address; targetId = scenario.targetId; targetName = scenario.targetName; projectName = scenario.projectName; version = scenario.version; }
     }
+    private static final class TokenLatch {
+        final CountDownLatch entered = new CountDownLatch(1);
+        final CountDownLatch gate = new CountDownLatch(1);
+        boolean claimed;
+    }
+    private static final long LATCH_TIMEOUT_MILLIS = 5_000L;
     private record Receipt(String fingerprint, String resultingStatus) {}
     private record ResetReceipt(String fingerprint, Run result) {}
 
@@ -71,6 +79,7 @@ public final class LocalLibriumBackend implements AutoCloseable {
     private final int maxDevices;
     private HttpServer server; private ExecutorService executor; private int port;
     private Session currentSession; private Run currentRun;
+    private TokenLatch pendingTokenLatch;
 
     public LocalLibriumBackend() { this(20, 0); }
     public LocalLibriumBackend(int maxDevices) { this(maxDevices, 0); }
@@ -103,6 +112,16 @@ public final class LocalLibriumBackend implements AutoCloseable {
     public synchronized void rawNext(String pathSuffix, int status, String raw) { faults.add(new Fault(pathSuffix, FaultKind.RAW, status, "", raw, 0)); }
     public synchronized void dropNext(String pathSuffix, boolean afterCommit) { faults.add(new Fault(pathSuffix, afterCommit ? FaultKind.DROP_AFTER : FaultKind.DROP_BEFORE, 0, "", null, 0)); }
     public synchronized void delayNext(String pathSuffix, long millis) { faults.add(new Fault(pathSuffix, FaultKind.DELAY, 0, "", null, millis)); }
+    /** Test-only: hold the next /mod/auth/token response after the backend computed it until released. */
+    public synchronized void latchNextTokenResponse() { pendingTokenLatch = new TokenLatch(); }
+    public boolean awaitLatchedTokenRequest(long timeoutMillis) throws InterruptedException {
+        TokenLatch latch; synchronized (this) { latch = pendingTokenLatch; }
+        return latch != null && latch.entered.await(timeoutMillis, TimeUnit.MILLISECONDS);
+    }
+    public void releaseLatchedTokenResponse() {
+        TokenLatch latch; synchronized (this) { latch = pendingTokenLatch; pendingTokenLatch = null; }
+        if (latch != null) latch.gate.countDown();
+    }
     public synchronized List<RecordedRequest> requests() { return List.copyOf(journal); }
     public synchronized List<RecordedRequest> requests(String suffix) { return journal.stream().filter(r -> r.path().endsWith(suffix)).toList(); }
 
@@ -112,8 +131,8 @@ public final class LocalLibriumBackend implements AutoCloseable {
         for (var entry : devices.entrySet()) if (entry.getValue().userCode.equals(userCode)) { entry.setValue(entry.getValue().withStatus(approve ? "approved" : "denied")); found = true; }
         if (!found) throw new IllegalArgumentException("unknown user code");
     }
-    public synchronized String latestDeviceCode() { return devices.keySet().iterator().next(); }
-    public synchronized String latestUserCode() { return devices.values().iterator().next().userCode; }
+    public synchronized String latestDeviceCode() { String last = null; for (String code : devices.keySet()) last = code; return last; }
+    public synchronized String latestUserCode() { String last = null; for (DeviceFlow flow : devices.values()) last = flow.userCode; return last; }
 
     public synchronized Run issueModRun() { return issueModRun(defaultScenario); }
     public synchronized Run issueModRun(Scenario scenario) {
@@ -147,6 +166,17 @@ public final class LocalLibriumBackend implements AutoCloseable {
         catch (ApiProblem problem) { reply = new Reply(problem.status, error(problem.code, problem.code)); }
         catch (RuntimeException invalid) { reply = new Reply(500, error("INTERNAL_FIXTURE_ERROR", invalid.getClass().getSimpleName())); }
         if (fault != null && fault.kind == FaultKind.DROP_AFTER) { record(method, fullPath, headers, body, 0); exchange.close(); return; }
+        TokenLatch latch = null;
+        if (relative.equals("/mod/auth/token")) {
+            synchronized (this) {
+                if (pendingTokenLatch != null && !pendingTokenLatch.claimed) { pendingTokenLatch.claimed = true; latch = pendingTokenLatch; }
+            }
+        }
+        if (latch != null) {
+            latch.entered.countDown();
+            try { latch.gate.await(LATCH_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS); }
+            catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+        }
         send(exchange, method, fullPath, headers, body, reply.status, reply.body, reply.status);
     }
 
