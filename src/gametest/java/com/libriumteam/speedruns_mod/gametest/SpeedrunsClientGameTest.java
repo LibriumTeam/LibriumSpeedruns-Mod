@@ -7,6 +7,10 @@ import com.libriumteam.speedruns_mod.client.LinkAccountScreen;
 import com.libriumteam.speedruns_mod.client.RunScreen;
 import com.libriumteam.speedruns_mod.integration.LocalLibriumBackend;
 import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.platform.NativeImage;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
@@ -132,6 +136,41 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
                 context.waitFor(client -> findButton(client.gui.screen(), "TestRunner", client) != null, 100);
             });
 
+            // Regression: the assignment card must render the target's item model before any world
+            // is entered. Each check asserts a positive colour signature of the actual rendered icon
+            // (light near-neutral pixels for the slab, saturated teal for the diamond, red for the
+            // barrier fallback), so an empty region or a wrong non-red icon cannot pass.
+            evidence.check("TARGET-ICON-DIORITE-SLAB", "Assignment card renders minecraft:diorite_slab model before world entry", () -> {
+                api.issueModRun(new LocalLibriumBackend.Scenario("127.0.0.1:25575", "minecraft:diorite_slab", "Плита из диорита", "Test Survival", "26.3"));
+                clickLabel(context, "Ваше задание");
+                context.waitForScreen(RunScreen.class);
+                context.waitFor(client -> "minecraft:diorite_slab".equals(service.targetId) && !service.busy, 400);
+                context.waitTicks(5);
+                IconPixels pixels = captureIconPixels(context, "challenge-card-diorite-slab");
+                require(pixels.lightNeutral() >= ICON_PIXEL_THRESHOLD, "minecraft:diorite_slab rendered no light near-neutral pixels (barrier/empty/wrong icon): " + pixels);
+            });
+            evidence.check("TARGET-ICON-UNKNOWN", "Assignment card keeps the barrier fallback for an unknown item id", () -> {
+                api.issueModRun(new LocalLibriumBackend.Scenario("127.0.0.1:25575", "minecraft:definitely_not_a_real_item", "", "Test Survival", "26.3"));
+                clickLabel(context, "Обновить задание");
+                context.waitFor(client -> "minecraft:definitely_not_a_real_item".equals(service.targetId) && !service.busy, 400);
+                context.waitTicks(5);
+                IconPixels pixels = captureIconPixels(context, "challenge-card-unknown");
+                require(pixels.red() >= ICON_PIXEL_THRESHOLD, "unknown id rendered no red barrier pixels: " + pixels);
+            });
+            evidence.check("TARGET-ICON-DIAMOND", "Assignment card renders minecraft:diamond model (control)", () -> {
+                api.issueModRun(LocalLibriumBackend.Scenario.diamond());
+                clickLabel(context, "Обновить задание");
+                context.waitFor(client -> "minecraft:diamond".equals(service.targetId) && !service.busy, 400);
+                context.waitTicks(5);
+                IconPixels pixels = captureIconPixels(context, "challenge-card-diamond");
+                require(pixels.teal() >= ICON_PIXEL_THRESHOLD, "minecraft:diamond rendered no saturated teal pixels: " + pixels);
+            });
+            evidence.check("TARGET-ICON-RETURN", "Return to the Librium menu so the Standard flow can reopen the card", () -> {
+                context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+                context.waitForScreen(LibriumScreen.class);
+                context.waitTicks(1);
+            });
+
             final var issued = backend.issueModRun();
             evidence.check("FLOW-05", "Load assignment card with backend server and target", () -> {
                 clickLabel(context, "Ваше задание");
@@ -232,6 +271,55 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
             if (serverRef.get() != null) { try { serverRef.get().close(); } catch (RuntimeException ignored) { } }
             if (backend != null) backend.close();
         }
+    }
+
+    /** Minimum signature-pixel count for a positive icon match; kept low for stability. */
+    private static final int ICON_PIXEL_THRESHOLD = 40;
+
+    private static IconPixels captureIconPixels(ClientGameTestContext context, String screenshotName) {
+        Path screenshot = context.takeScreenshot(screenshotName);
+        context.waitTicks(1);
+        return context.computeOnClient(client -> classifyIcon(client, screenshot));
+    }
+
+    private static IconPixels classifyIcon(Minecraft client, Path screenshot) {
+        try {
+            NativeImage image = NativeImage.read(Files.readAllBytes(screenshot));
+            try {
+                int scale = Math.max(1, client.getWindow().getGuiScale());
+                int guiWidth = client.getWindow().getGuiScaledWidth();
+                int guiHeight = client.getWindow().getGuiScaledHeight();
+                // Mirrors RunScreen.init/extractRenderState: the target is drawn as a 16x16 item at
+                // (width/2 - 8, top + 92), i.e. centred at (width/2, top + 100) in GUI units.
+                int top = Math.max(8, Math.min(guiHeight / 2 - 116, guiHeight - 236));
+                int cx = Math.round(guiWidth / 2.0f * scale);
+                int cy = Math.round((top + 100.0f) * scale);
+                int half = Math.max(4, Math.round(9.0f * scale));
+                int x0 = Math.max(0, cx - half), y0 = Math.max(0, cy - half);
+                int x1 = Math.min(image.getWidth() - 1, cx + half), y1 = Math.min(image.getHeight() - 1, cy + half);
+                int lightNeutral = 0, teal = 0, red = 0;
+                for (int py = y0; py <= y1; py++) {
+                    for (int px = x0; px <= x1; px++) {
+                        int pixel = image.getPixel(px, py);
+                        int r = (pixel >>> 16) & 0xFF, g = (pixel >>> 8) & 0xFF, b = pixel & 0xFF;
+                        int max = Math.max(r, Math.max(g, b));
+                        int min = Math.min(r, Math.min(g, b));
+                        if (g > 110 && b > 110 && r < g * 0.7 && r < b * 0.7) teal++;
+                        else if (r > 120 && r > g * 1.4 && r > b * 1.4) red++;
+                        else if (max - min < 24 && r >= 120 && r <= 235) lightNeutral++;
+                    }
+                }
+                return new IconPixels(lightNeutral, teal, red);
+            } finally {
+                image.close();
+            }
+        } catch (IOException failure) {
+            throw new RuntimeException(failure);
+        }
+    }
+
+    private record IconPixels(int lightNeutral, int teal, int red) {
+        @Override public String toString() { return "lightNeutral=" + lightNeutral + " teal=" + teal + " red=" + red; }
     }
 
     private static List<LocalLibriumBackend.RecordedRequest> eventCalls(LocalLibriumBackend api, String runId, String type) {

@@ -13,6 +13,9 @@ import net.minecraft.client.multiplayer.ServerStatusPinger;
 import net.minecraft.server.network.EventLoopGroupHolder;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponentMap;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -135,21 +138,24 @@ public class RunScreen extends Screen {
         g.centeredText(font,version,width/2,top+124,0xffaaaaaa);
     }
     private void drawTarget(GuiGraphicsExtractor graphics, net.minecraft.world.item.Item item, int x, int y) {
-        if (item != Items.AIR && item.builtInRegistryHolder().areComponentsBound()) {
+        if (item == Items.AIR) {
+            // Unknown id or missing in this Minecraft version: keep the barrier icon; the
+            // "Предмет отсутствует в этой версии Minecraft" notice is rendered separately.
+            MenuIcons.draw(graphics, MenuIcons.BARRIER, x, y);
+            return;
+        }
+        if (item.builtInRegistryHolder().areComponentsBound()) {
             graphics.item(new ItemStack(item), x, y);
             return;
         }
-
-        Identifier texture = MenuIcons.BARRIER;
-        if (item != Items.AIR) {
-            Identifier id = BuiltInRegistries.ITEM.getKey(item);
-            var resources = minecraft.getResourceManager();
-            Identifier itemTexture = id.withPath(path -> "textures/item/" + path + ".png");
-            Identifier blockTexture = id.withPath(path -> "textures/block/" + path + ".png");
-            if (resources.getResource(itemTexture).isPresent()) texture = itemTexture;
-            else if (resources.getResource(blockTexture).isPresent()) texture = blockTexture;
-        }
-        MenuIcons.draw(graphics, texture, x, y);
+        // Before any world is loaded the registry holder has no bound components, so the ordinary
+        // ItemStack(Item) constructor would read the unbound holder and fail. Render the item
+        // through its own model instead of guessing a PNG name: the model id is the item's
+        // registered id and a temporary UI-only stack never touches the global registry.
+        Identifier modelId = BuiltInRegistries.ITEM.getKey(item);
+        ItemStack preview = new ItemStack(Holder.direct(item, DataComponentMap.EMPTY));
+        preview.set(DataComponents.ITEM_MODEL, modelId);
+        graphics.item(preview, x, y);
     }
 
     @Override public void onClose(){minecraft.gui.setScreen(parent);}
