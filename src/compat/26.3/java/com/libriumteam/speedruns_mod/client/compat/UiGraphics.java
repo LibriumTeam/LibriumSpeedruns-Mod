@@ -64,6 +64,10 @@ public final class UiGraphics {
         delegate.setTooltipForNextFrame(text, x, y);
     }
 
+    public void setTooltipForNextFrame(Font font, Component text, int x, int y) {
+        delegate.setTooltipForNextFrame(text, x, y);
+    }
+
     @SuppressWarnings({"rawtypes", "unchecked"})
     public void setComponentTooltipForNextFrame(Font font, java.util.List<?> lines, int x, int y) {
         delegate.setComponentTooltipForNextFrame(font, (java.util.List) lines, x, y);
@@ -71,12 +75,12 @@ public final class UiGraphics {
 
     public int guiWidth() { return delegate.guiWidth(); }
 
-    public void drawTexture(Identifier texture, int x, int y, int width, int height) {
-        delegate.blit(RenderPipelines.GUI_TEXTURED, texture, x, y, 0, 0, width, height, width, height);
+    public void drawTexture(CompatId texture, int x, int y, int width, int height) {
+        delegate.blit(RenderPipelines.GUI_TEXTURED, texture.unwrap(), x, y, 0, 0, width, height, width, height);
     }
 
-    public void drawSprite(Identifier sprite, int x, int y, int width, int height) {
-        delegate.blitSprite(RenderPipelines.GUI_TEXTURED, sprite, x, y, width, height);
+    public void drawSprite(CompatId sprite, int x, int y, int width, int height) {
+        delegate.blitSprite(RenderPipelines.GUI_TEXTURED, sprite.unwrap(), x, y, width, height);
     }
 
     public void drawPlayerFace(PlayerSkin skin, int x, int y, int size) {

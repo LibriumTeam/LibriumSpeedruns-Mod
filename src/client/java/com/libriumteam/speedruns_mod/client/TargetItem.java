@@ -1,10 +1,9 @@
 package com.libriumteam.speedruns_mod.client;
 
 import com.libriumteam.speedruns_mod.TargetIdentity;
+import com.libriumteam.speedruns_mod.client.compat.CompatId;
 import com.libriumteam.speedruns_mod.client.compat.ItemCompat;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -19,8 +18,8 @@ public final class TargetItem {
     }
 
     public static Item resolve(String id, String catalogVersion) {
-        Identifier identifier = Identifier.tryParse(TargetIdentity.clientItemId(id, catalogVersion));
-        return identifier == null ? Items.AIR : BuiltInRegistries.ITEM.getOptional(identifier).orElse(Items.AIR);
+        CompatId identifier = CompatId.tryParse(TargetIdentity.clientItemId(id, catalogVersion));
+        return identifier == null ? Items.AIR : ItemCompat.resolveItem(identifier);
     }
 
     /** Two-arg compatibility overload: empty catalog version never applies legacy aliases. */

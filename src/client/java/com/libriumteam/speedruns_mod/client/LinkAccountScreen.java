@@ -1,12 +1,12 @@
 package com.libriumteam.speedruns_mod.client;
 
 import com.libriumteam.speedruns_mod.client.compat.ClientCompat;
+import com.libriumteam.speedruns_mod.client.compat.CompatId;
 import com.libriumteam.speedruns_mod.client.compat.CompatScreen;
 import com.libriumteam.speedruns_mod.client.compat.UiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
 
 /** The one-time user code is displayed locally and must be confirmed on the website. */
 public class LinkAccountScreen extends CompatScreen {
@@ -55,6 +55,6 @@ public class LinkAccountScreen extends CompatScreen {
         drawIcon(g,confirmed,MenuIcons.LIME_DYE);
         g.centeredText(font,Component.literal(s.message),width/2,height-15,0xffdddddd);
     }
-    private void drawIcon(UiGraphics g,Button button,Identifier texture){int left=Math.max(button.getX()+3,button.getX()+button.getWidth()/2-font.width(button.getMessage())/2-20);MenuIcons.draw(g,texture,left,button.getY()+2);}
+    private void drawIcon(UiGraphics g,Button button,CompatId texture){int left=Math.max(button.getX()+3,button.getX()+button.getWidth()/2-font.width(button.getMessage())/2-20);MenuIcons.draw(g,texture,left,button.getY()+2);}
     @Override public void onClose(){if(!s.hasStoredSession())s.cancelLogin();ClientCompat.setScreen(minecraft,parent);}
 }

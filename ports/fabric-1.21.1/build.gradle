@@ -1,0 +1,8 @@
+plugins {
+	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+	id 'maven-publish'
+	id 'jacoco'
+}
+
+apply from: file('../fabric-native-common.gradle')
+apply from: file('../fabric-native-standalone.gradle')

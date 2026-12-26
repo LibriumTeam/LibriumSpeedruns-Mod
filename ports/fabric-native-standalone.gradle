@@ -1,0 +1,517 @@
+// Standalone real-client test mode for Minecraft ports without Fabric Client GameTest API.
+// Applied after fabric-native-common.gradle. Adds test-only Fabric mods, isolated run dirs,
+// fail-fast loopback prelaunch checks, an official matching dedicated server jar and artifact staging.
+
+sourceSets {
+	standalone {
+		java.srcDirs = ['src/standalone/java']
+		resources.srcDirs = ['src/standalone/resources']
+		compileClasspath += sourceSets.main.output + sourceSets.client.output + sourceSets.integrationTest.output.classesDirs
+		runtimeClasspath += sourceSets.main.output + sourceSets.client.output + sourceSets.integrationTest.output.classesDirs
+	}
+	standalonemenu {
+		java.srcDirs = []
+		resources.srcDirs = ['src/standalonemenu/resources']
+		// Only the shared test classes, never the first profile's fabric.mod.json resources.
+		compileClasspath += sourceSets.standalone.output.classesDirs + sourceSets.main.output + sourceSets.client.output + sourceSets.integrationTest.output.classesDirs
+		runtimeClasspath += sourceSets.standalone.output.classesDirs + sourceSets.main.output + sourceSets.client.output + sourceSets.integrationTest.output.classesDirs
+	}
+}
+
+configurations {
+	standaloneCompileClasspath.extendsFrom compileClasspath, clientCompileClasspath
+	standaloneRuntimeClasspath.extendsFrom runtimeClasspath, clientRuntimeClasspath
+	standalonemenuCompileClasspath.extendsFrom compileClasspath, clientCompileClasspath
+	standalonemenuRuntimeClasspath.extendsFrom runtimeClasspath, clientRuntimeClasspath
+}
+
+loom.createRemapConfigurations(sourceSets.standalonemenu)
+dependencies {
+	// Mod Menu is runtime-only in the second isolated menu profile and never enters the release JAR.
+	modStandalonemenuCompileOnly("com.terraformersmc:modmenu:${project.modmenu_version}") { transitive = false }
+	modStandalonemenuRuntimeOnly("com.terraformersmc:modmenu:${project.modmenu_version}") { transitive = false }
+	// Minecraft 1.21.1 ships Netty 4.1 without netty-codec-http; the test-only realtime loopback
+	// fixture needs the standard Netty WebSocket/HTTP handlers in both integration and standalone tests.
+	integrationTestImplementation 'io.netty:netty-codec-http:4.1.97.Final'
+	standaloneImplementation 'io.netty:netty-codec-http:4.1.97.Final'
+}
+
+tasks.named('compileStandaloneJava').configure { dependsOn tasks.named('compileIntegrationTestJava') }
+tasks.named('compileStandalonemenuJava').configure { dependsOn tasks.named('compileStandaloneJava') }
+
+loom.mods {
+	"speedruns-mod-standalone" {
+		sourceSet sourceSets.standalone
+	}
+	"speedruns-mod-standalone-menu" {
+		sourceSet sourceSets.standalonemenu
+	}
+}
+
+tasks.named('processStandaloneResources', ProcessResources).configure {
+	def minecraftVersion = project.minecraft_version
+	def javaVersion = project.java_version
+	inputs.property "minecraftVersion", minecraftVersion
+	inputs.property "javaVersion", javaVersion
+	filesMatching("fabric.mod.json") {
+		expand "minecraft_version": minecraftVersion, "java_version": javaVersion
+	}
+}
+
+tasks.named('processStandalonemenuResources', ProcessResources).configure {
+	def minecraftVersion = project.minecraft_version
+	def javaVersion = project.java_version
+	def modmenuVersion = project.modmenu_version
+	inputs.property "minecraftVersion", minecraftVersion
+	inputs.property "javaVersion", javaVersion
+	inputs.property "modmenuVersion", modmenuVersion
+	filesMatching("fabric.mod.json") {
+		expand "minecraft_version": minecraftVersion, "java_version": javaVersion, "modmenu_version": modmenuVersion
+	}
+}
+
+def standaloneRunDir = layout.buildDirectory.dir("run/${project.minecraft_version}/clientStandalone")
+def menuRunDir = layout.buildDirectory.dir("run/${project.minecraft_version}/clientStandaloneMenu")
+def clientMetadataDir = layout.buildDirectory.dir("run/${project.minecraft_version}/client-metadata")
+def gameApiPort = 48733
+def serverPort = 25575
+def serverAddress = "127.0.0.1:$serverPort"
+def expectedSite = "http://127.0.0.1:$gameApiPort"
+def expectedApi = "$expectedSite/speedruns"
+def requestedGameSuite = gradle.startParameter.taskNames.any { it == 'clientFullTest' || it.endsWith(':clientFullTest') } ? 'full' : 'smoke'
+def serverJar = layout.buildDirectory.file("server/${project.minecraft_version}/server-${project.minecraft_version}.jar")
+def expectedServerSha1 = project.findProperty('official_server_sha1')?.toString()?.trim()?.toLowerCase()
+if (!expectedServerSha1 || !(expectedServerSha1 ==~ /[0-9a-f]{40}/)) {
+	throw new GradleException("Port gradle.properties must define official_server_sha1 as a 40-character SHA-1")
+}
+def expectedServerSizeRaw = project.findProperty('official_server_size')?.toString()?.trim()
+if (!expectedServerSizeRaw || !(expectedServerSizeRaw ==~ /[0-9]+/) || expectedServerSizeRaw.toLong() <= 0L) {
+	throw new GradleException("Port gradle.properties must define official_server_size as a positive byte count")
+}
+def expectedServerSize = expectedServerSizeRaw.toLong()
+def officialServerUrl = project.findProperty('official_server_url')?.toString()?.trim()
+if (!officialServerUrl) {
+	officialServerUrl = "https://piston-data.mojang.com/v1/objects/${expectedServerSha1}/server.jar"
+}
+
+loom.runs.create('clientStandalone') { run ->
+	run.inherit(loom.runs.getByName('client'))
+	run.getSourceSet().set('standalone')
+	run.getRunDirectory().set(standaloneRunDir.get().asFile)
+	run.getDisplayName().set("Minecraft Client standalone checks (${project.minecraft_version})")
+}
+
+loom.runs.create('clientStandaloneMenu') { run ->
+	run.inherit(loom.runs.getByName('client'))
+	run.getSourceSet().set('standalonemenu')
+	run.getRunDirectory().set(menuRunDir.get().asFile)
+	run.getDisplayName().set("Minecraft Client standalone menu profile (${project.minecraft_version})")
+}
+
+tasks.register('prepareStandaloneServerJar') {
+	group = 'verification'
+	description = 'Verifies or downloads the official Mojang server JAR matching the client version.'
+	outputs.file(serverJar)
+	doLast {
+		def target = serverJar.get().asFile
+		def sha1 = { File candidate ->
+			def digest = java.security.MessageDigest.getInstance('SHA-1')
+			candidate.withInputStream { input ->
+				byte[] buffer = new byte[65536]
+				int read
+				while ((read = input.read(buffer)) != -1) digest.update(buffer, 0, read)
+			}
+			digest.digest().collect { String.format('%02x', it) }.join()
+		}
+		def matches = { File candidate -> candidate.isFile() && candidate.length() == expectedServerSize && sha1(candidate) == expectedServerSha1 }
+		def copyVerified = { File source, File destination ->
+			destination.parentFile.mkdirs()
+			if (!(source.canonicalFile == destination.canonicalFile)) {
+				java.nio.file.Files.copy(source.toPath(), destination.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+			}
+			if (!matches(destination)) throw new GradleException("Server JAR verification failed after copy: ${destination}")
+		}
+		def explicitProperty = providers.gradleProperty('modCiServerJar').getOrNull()?.trim()
+		if (explicitProperty) {
+			def explicit = project.file(explicitProperty)
+			if (!explicit.isFile()) throw new GradleException("Explicit modCiServerJar does not exist: ${explicit}")
+			if (!matches(explicit)) throw new GradleException("Explicit modCiServerJar failed SHA-1/size verification: ${explicit}")
+			copyVerified(explicit, target)
+			logger.lifecycle("Using verified explicit modCiServerJar: ${explicit}")
+			return
+		}
+		if (!matches(target)) {
+			def loomCacheCandidates = [
+				new File(gradle.gradleUserHomeDir, "caches/fabric-loom/${project.minecraft_version}/minecraft-server.jar"),
+				new File(project.projectDir, ".gradle/loom-cache/minecraft-server.jar")
+			]
+			def cached = loomCacheCandidates.find { it.isFile() && matches(it) }
+			if (cached != null) {
+				copyVerified(cached, target)
+				logger.lifecycle("Using verified server JAR from local Loom cache: ${cached}")
+			} else {
+				target.parentFile.mkdirs()
+				def temporary = new File(target.parentFile, target.name + '.download')
+				temporary.delete()
+				try {
+					new URL(officialServerUrl).withInputStream { input -> temporary.withOutputStream { output -> output << input } }
+					if (!matches(temporary)) {
+						throw new GradleException("Downloaded server JAR failed SHA-1/size verification for Minecraft ${project.minecraft_version}")
+					}
+					if (target.exists() && !target.delete()) throw new GradleException("Could not replace invalid server JAR: ${target}")
+					if (!temporary.renameTo(target)) throw new GradleException("Could not move verified server JAR into place: ${target}")
+				} finally {
+					temporary.delete()
+				}
+				logger.lifecycle("Using verified server JAR downloaded from official Mojang URL: ${officialServerUrl}")
+			}
+		}
+		if (!matches(target)) throw new GradleException("Official server JAR verification failed: ${target}")
+	}
+}
+
+def verifyLoopbackConfig = { File configFile, boolean allowRefreshOnly ->
+	def canonical = configFile.canonicalFile
+	if (!canonical.isFile()) throw new GradleException("Loopback safety check failed: config file is missing at ${canonical}")
+	def parsed
+	try { parsed = new groovy.json.JsonSlurper().parse(canonical) }
+	catch (Exception invalid) { throw new GradleException("Loopback safety check failed: config is not valid JSON (values are not logged)") }
+	def expectedKeys = allowRefreshOnly ? ['site', 'api', 'refreshToken', 'tokenApi'] as Set : ['site', 'api', 'refreshToken'] as Set
+	if (!(parsed instanceof Map) || parsed.keySet() != expectedKeys
+			|| parsed.site != expectedSite || parsed.api != expectedApi
+			|| !(parsed.refreshToken instanceof String) || parsed.containsKey('accessToken')) {
+		throw new GradleException("Loopback safety check failed: config is not the expected isolated loopback file (values are not logged)")
+	}
+	if (allowRefreshOnly) {
+		if (parsed.refreshToken.isEmpty() || parsed.tokenApi != expectedApi) {
+			throw new GradleException("Menu loopback safety check failed: refresh token or tokenApi binding is invalid (values are not logged)")
+		}
+	} else if (!parsed.refreshToken.isEmpty()) {
+		throw new GradleException("Initial loopback safety check failed: refresh token must be empty (values are not logged)")
+	}
+}
+
+def prepareIsolatedRunDir = { File runDir, boolean allowRefreshOnly, byte[] preservedConfig ->
+	if (runDir.exists() && !runDir.deleteDir()) throw new GradleException("Could not clear isolated run directory: ${runDir}")
+	runDir.mkdirs()
+	def configDir = new File(runDir, 'config')
+	configDir.mkdirs()
+	def configFile = new File(configDir, 'librium-speedruns.json')
+	if (allowRefreshOnly) {
+		configFile.bytes = preservedConfig
+	} else {
+		configFile.text = groovy.json.JsonOutput.toJson([
+			site: expectedSite,
+			api: expectedApi,
+			refreshToken: ""
+		])
+	}
+	new File(configDir, 'librium-speedruns-state.json').delete()
+	// Deterministic isolated client settings: skip the fresh-profile accessibility onboarding screen.
+	new File(runDir, 'options.txt').text = String.join('\n', [
+		'version:3955',
+		'onboardAccessibility:false',
+		'skipMultiplayerWarning:true',
+		'guiScale:2',
+		'renderDistance:4',
+		'simulationDistance:5',
+		'particles:2',
+		'fullscreen:false',
+		'soundCategory_master:0.0',
+		'soundCategory_music:0.0',
+		'soundCategory_record:0.0',
+		'soundCategory_weather:0.0',
+		'soundCategory_block:0.0',
+		'soundCategory_hostile:0.0',
+		'soundCategory_neutral:0.0',
+		'soundCategory_player:0.0',
+		'soundCategory_ambient:0.0',
+		'soundCategory_voice:0.0',
+		''
+	])
+	verifyLoopbackConfig(configFile, allowRefreshOnly)
+	// The actual run directory and its config path are checked again by the in-client fail-fast guard.
+	if (!java.nio.file.Files.isSameFile(configFile.canonicalFile.parentFile.toPath(), new File(runDir, 'config').canonicalFile.toPath())) {
+		throw new GradleException("Loopback safety check failed: config is outside the actual run directory")
+	}
+	return configFile
+}
+
+def prepareDedicatedServerDir = { File runDir ->
+	def serverDir = new File(runDir, 'server')
+	serverDir.mkdirs()
+	new File(serverDir, 'eula.txt').text = '# Generated by the Librium isolated test harness.\neula=true\n'
+	def properties = new Properties()
+	properties.setProperty('server-ip', '127.0.0.1')
+	properties.setProperty('server-port', serverPort.toString())
+	properties.setProperty('online-mode', 'false')
+	properties.setProperty('max-players', '20')
+	properties.setProperty('level-name', 'world')
+	properties.setProperty('level-type', 'minecraft:flat')
+	properties.setProperty('generator-settings', '{"biome":"minecraft:plains","lakes":false,"features":false,"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}]}')
+	properties.setProperty('generate-structures', 'false')
+	properties.setProperty('spawn-protection', '0')
+	properties.setProperty('view-distance', '4')
+	properties.setProperty('simulation-distance', '4')
+	properties.setProperty('difficulty', 'peaceful')
+	properties.setProperty('gamemode', 'survival')
+	properties.setProperty('allow-nether', 'false')
+	properties.setProperty('spawn-monsters', 'false')
+	properties.setProperty('spawn-animals', 'false')
+	properties.setProperty('spawn-npcs', 'false')
+	properties.setProperty('motd', "Librium native ${project.minecraft_version} temporary server")
+	def serverProperties = new File(serverDir, 'server.properties')
+	serverProperties.withOutputStream { output -> properties.store(output, 'Librium isolated loopback server') }
+	def check = new Properties()
+	serverProperties.withInputStream { input -> check.load(input) }
+	if (check.getProperty('server-ip') != '127.0.0.1' || check.getProperty('server-port') != serverPort.toString()
+			|| check.getProperty('online-mode') != 'false') {
+		throw new GradleException("Dedicated server loopback safety check failed in ${serverProperties}")
+	}
+}
+
+tasks.named('runClientStandalone', JavaExec).configure {
+	group = 'verification'
+	description = "Runs native standalone smoke/full checks in a real Minecraft ${project.minecraft_version} client."
+	dependsOn tasks.named('prepareStandaloneServerJar')
+	dependsOn tasks.named('standaloneClasses')
+	dependsOn tasks.named('classes'), tasks.named('clientClasses')
+	systemProperty 'speedruns.test.suite', requestedGameSuite
+	systemProperty 'speedruns.test.apiPort', gameApiPort.toString()
+	systemProperty 'speedruns.test.serverAddress', serverAddress
+	systemProperty 'speedruns.test.serverJar', serverJar.get().asFile.absolutePath
+	systemProperty 'speedruns.test.expectedServerSha1', expectedServerSha1
+	systemProperty 'speedruns.test.expectedServerSize', expectedServerSize.toString()
+	systemProperty 'speedruns.test.junitDir', layout.buildDirectory.dir('test-results/client' + (requestedGameSuite == 'full' ? 'FullTest' : 'SmokeTest')).get().asFile.absolutePath
+	systemProperty 'speedruns.test.artifactDir', clientMetadataDir.get().asFile.absolutePath
+	systemProperty 'speedruns.test.expectedGameDir', standaloneRunDir.get().asFile.absolutePath
+	systemProperty 'speedruns.test.expectedMinecraftVersion', project.minecraft_version.toString()
+	systemProperty 'speedruns.test.expectedLoaderVersion', project.loader_version.toString()
+	systemProperty 'speedruns.test.expectedFabricApiVersion', project.fabric_api_version.toString()
+	systemProperty 'speedruns.test.expectedModMenuVersion', project.modmenu_version.toString()
+	systemProperty 'speedruns.test.expectedModVersion', project.version.toString()
+	systemProperty 'speedruns.test.minJava', project.java_version.toString()
+	outputs.upToDateWhen { false }
+	doFirst {
+		def runDir = standaloneRunDir.get().asFile
+		def configFile = prepareIsolatedRunDir(runDir, false, null)
+		prepareDedicatedServerDir(runDir)
+		def junitDir = layout.buildDirectory.dir('test-results/client' + (requestedGameSuite == 'full' ? 'FullTest' : 'SmokeTest')).get().asFile
+		delete junitDir
+		junitDir.mkdirs()
+		def metadataDir = clientMetadataDir.get().asFile
+		delete metadataDir
+		metadataDir.mkdirs()
+		logger.lifecycle("Isolated Minecraft ${project.minecraft_version} ${requestedGameSuite} run dir: ${runDir}")
+		logger.lifecycle("Verified loopback-only initial config: ${configFile}")
+	}
+}
+
+def stageClientResults = tasks.register('stageClientResults') {
+	group = 'verification'
+	description = 'Copies bounded client logs, screenshots, metadata and crash reports into build/ci.'
+	doLast {
+		def runDir = standaloneRunDir.get().asFile
+		def ci = layout.buildDirectory.dir('ci').get().asFile
+		['logs', 'screenshots', 'crash-reports'].each { name ->
+			def target = new File(ci, name)
+			delete(target)
+			target.mkdirs()
+			def source = new File(runDir, name)
+			if (source.exists()) copy { from source; into target }
+		}
+		def metadata = new File(ci, 'logs/metadata')
+		metadata.mkdirs()
+		def clientMetadata = clientMetadataDir.get().asFile
+		if (clientMetadata.exists()) {
+			copy { from clientMetadata; include '*.json'; into metadata }
+		}
+		new File(metadata, 'session.json').text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
+			minecraftVersion: project.minecraft_version,
+			modVersion: project.version,
+			loaderVersion: project.loader_version,
+			fabricApiVersion: project.fabric_api_version,
+			modMenuVersion: project.modmenu_version,
+			suite: requestedGameSuite,
+			javaVersion: System.getProperty('java.version'),
+			runDirectory: "build/run/${project.minecraft_version}/clientStandalone",
+			api: expectedApi,
+			serverAddress: serverAddress,
+			productionApiAllowed: false,
+			nativePort: 'fabric-1.21.1',
+			standaloneTestMod: true,
+			officialVanillaServer: true,
+			officialMojangMappings: true,
+			remappingLoom: true
+		]))
+	}
+}
+
+tasks.register('clientSmokeTest') {
+	group = 'verification'
+	description = "Runs native standalone smoke and contract flow in the real Minecraft ${project.minecraft_version} client."
+	dependsOn tasks.named('runClientStandalone')
+	finalizedBy stageClientResults
+}
+
+tasks.register('clientFullTest') {
+	group = 'verification'
+	description = "Runs native standalone full checks in one real Minecraft ${project.minecraft_version} client session."
+	dependsOn tasks.named('runClientStandalone')
+	finalizedBy stageClientResults
+}
+
+// E2E-16/E2E-18 second isolated real-client profile with runtime-only Mod Menu.
+def menuFixtureReady = layout.buildDirectory.file('tmp/seeded-fixture-menu.ready')
+def menuFixtureLog = layout.buildDirectory.file('tmp/seeded-fixture-menu.log')
+def seededFixtureProcess = new java.util.concurrent.atomic.AtomicReference<Process>(null)
+def stopSeededFixture = {
+	Process process = seededFixtureProcess.getAndSet(null)
+	try {
+		if (process != null) {
+			if (process.isAlive()) {
+				process.destroy()
+				try {
+					if (!process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+						process.destroyForcibly()
+						process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
+					}
+				} catch (InterruptedException interrupted) {
+					Thread.currentThread().interrupt()
+					process.destroyForcibly()
+				}
+			}
+		}
+	} finally {
+		menuFixtureReady.get().asFile.delete()
+	}
+}
+
+tasks.named('runClientStandaloneMenu', JavaExec).configure {
+	group = 'verification'
+	description = 'Runs E2E-16 restart and E2E-18 Mod Menu profile in a second isolated real Minecraft process.'
+	dependsOn tasks.named('standaloneClasses'), tasks.named('standalonemenuClasses')
+	dependsOn tasks.named('classes'), tasks.named('clientClasses')
+	dependsOn tasks.named('compileIntegrationTestJava')
+	systemProperty 'speedruns.test.suite', 'menu'
+	systemProperty 'speedruns.test.apiPort', gameApiPort.toString()
+	systemProperty 'speedruns.test.serverAddress', serverAddress
+	systemProperty 'speedruns.test.serverJar', serverJar.get().asFile.absolutePath
+	systemProperty 'speedruns.test.expectedServerSha1', expectedServerSha1
+	systemProperty 'speedruns.test.expectedServerSize', expectedServerSize.toString()
+	systemProperty 'speedruns.test.junitDir', layout.buildDirectory.dir('test-results/clientMenuTest').get().asFile.absolutePath
+	systemProperty 'speedruns.test.artifactDir', clientMetadataDir.get().asFile.absolutePath
+	systemProperty 'speedruns.test.expectedGameDir', menuRunDir.get().asFile.absolutePath
+	systemProperty 'speedruns.test.expectedMinecraftVersion', project.minecraft_version.toString()
+	systemProperty 'speedruns.test.expectedLoaderVersion', project.loader_version.toString()
+	systemProperty 'speedruns.test.expectedFabricApiVersion', project.fabric_api_version.toString()
+	systemProperty 'speedruns.test.expectedModMenuVersion', project.modmenu_version.toString()
+	systemProperty 'speedruns.test.expectedModVersion', project.version.toString()
+	systemProperty 'speedruns.test.minJava', project.java_version.toString()
+	outputs.upToDateWhen { false }
+	doFirst {
+		def sourceConfig = new File(standaloneRunDir.get().asFile, 'config/librium-speedruns.json')
+		if (!sourceConfig.exists()) {
+			throw new GradleException("E2E-16 requires preserved refresh-only config from a completed clientFullTest run (missing ${sourceConfig})")
+		}
+		verifyLoopbackConfig(sourceConfig, true)
+		def preservedBytes = sourceConfig.bytes
+		def runDir = menuRunDir.get().asFile
+		def configFile = prepareIsolatedRunDir(runDir, true, preservedBytes)
+		prepareDedicatedServerDir(runDir)
+		delete layout.buildDirectory.dir('test-results/clientMenuTest').get().asFile
+		layout.buildDirectory.dir('test-results/clientMenuTest').get().asFile.mkdirs()
+		def clientMetadata = clientMetadataDir.get().asFile
+		clientMetadata.mkdirs()
+		['game-checks-menu.json', 'runtime-menu.json', 'restart-menu-observations.json'].each { new File(clientMetadata, it).delete() }
+		def ready = menuFixtureReady.get().asFile
+		def logFile = menuFixtureLog.get().asFile
+		ready.delete()
+		logFile.parentFile.mkdirs()
+		def javaExe = new File(System.getProperty('java.home'), 'bin/java.exe')
+		if (!javaExe.exists()) javaExe = new File(System.getProperty('java.home'), 'bin/java')
+		def command = [javaExe.absolutePath, '--add-modules', 'jdk.httpserver',
+					   '-cp', sourceSets.integrationTest.runtimeClasspath.asPath,
+					   'com.libriumteam.speedruns_mod.integration.SeededLoopbackFixture',
+					   configFile.absolutePath,
+					   gameApiPort.toString(), ready.absolutePath]
+		def builder = new ProcessBuilder(command)
+		builder.directory(project.projectDir)
+		builder.redirectErrorStream(true)
+		builder.redirectOutput(logFile)
+		try {
+			def fixture = builder.start()
+			seededFixtureProcess.set(fixture)
+			def deadline = System.currentTimeMillis() + 30_000L
+			while (!ready.exists() && System.currentTimeMillis() < deadline) {
+				if (!fixture.isAlive()) {
+					def tail = logFile.exists() ? logFile.readLines().takeRight(20).join('\n') : ''
+					throw new GradleException("Seeded loopback fixture exited before ready (exit=${fixture.exitValue()}). Log: ${logFile}\n${tail}")
+				}
+				Thread.sleep(100L)
+			}
+			if (!ready.exists()) {
+				throw new GradleException("Seeded loopback fixture did not become ready on loopback port ${gameApiPort}. Log: ${logFile}")
+			}
+			logger.lifecycle("Verified menu-profile preserved refresh-only loopback config: ${configFile}")
+		} catch (Throwable failure) {
+			stopSeededFixture.call()
+			throw failure
+		}
+	}
+	finalizedBy tasks.named('stopSeededLoopbackFixture')
+}
+
+tasks.register('stopSeededLoopbackFixture') {
+	doLast {
+		stopSeededFixture.call()
+	}
+}
+
+def stageMenuClientResults = tasks.register('stageMenuClientResults') {
+	group = 'verification'
+	description = 'Copies second-process logs, PNGs and safe metadata without replacing the first client profile.'
+	doLast {
+		def runDir = menuRunDir.get().asFile
+		def ci = layout.buildDirectory.dir('ci').get().asFile
+		['logs', 'screenshots', 'crash-reports'].each { name ->
+			def source = new File(runDir, name)
+			if (source.exists()) {
+				def target = new File(ci, "${name}/menu-profile")
+				delete(target)
+				target.mkdirs()
+				copy { from source; into target }
+			}
+		}
+		def metadata = new File(ci, 'logs/metadata')
+		metadata.mkdirs()
+		def clientMetadata = clientMetadataDir.get().asFile
+		if (clientMetadata.exists()) {
+			copy { from clientMetadata; include 'game-checks-menu.json', 'runtime-menu.json', 'restart-menu-observations.json'; into metadata }
+		}
+		new File(metadata, 'session-menu.json').text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
+			minecraftVersion: project.minecraft_version,
+			modVersion: project.version,
+			loaderVersion: project.loader_version,
+			fabricApiVersion: project.fabric_api_version,
+			modMenuVersion: project.modmenu_version,
+			suite: 'menu',
+			profile: "modmenu-${project.modmenu_version}",
+			javaVersion: System.getProperty('java.version'),
+			runDirectory: "build/run/${project.minecraft_version}/clientStandaloneMenu",
+			api: expectedApi,
+			productionApiAllowed: false,
+			modMenuRuntimeOnlyInThisProfile: true,
+			standaloneTestMod: true
+		]))
+	}
+}
+
+tasks.register('clientRestartMenuTest') {
+	group = 'verification'
+	description = 'Runs E2E-16 restart and E2E-18 Mod Menu profile in a second isolated real client process.'
+	dependsOn tasks.named('runClientStandaloneMenu')
+	finalizedBy stageMenuClientResults
+}
+
+tasks.named('runClientStandaloneMenu').configure { mustRunAfter tasks.named('runClientStandalone') }

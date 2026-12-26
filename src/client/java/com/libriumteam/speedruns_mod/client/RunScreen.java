@@ -2,11 +2,13 @@ package com.libriumteam.speedruns_mod.client;
 
 import com.libriumteam.speedruns_mod.RunStateOwner;
 import com.libriumteam.speedruns_mod.client.compat.ClientCompat;
+import com.libriumteam.speedruns_mod.client.compat.CompatId;
 import com.libriumteam.speedruns_mod.client.compat.CompatScreen;
 import com.libriumteam.speedruns_mod.client.compat.GuiCompat;
 import com.libriumteam.speedruns_mod.client.compat.ItemCompat;
 import com.libriumteam.speedruns_mod.client.compat.UiGraphics;
 import java.util.concurrent.CompletableFuture;
+import java.util.List;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.ConfirmScreen;
@@ -14,11 +16,7 @@ import net.minecraft.client.gui.screens.FaviconTexture;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.ServerStatusPinger;
-import net.minecraft.server.network.EventLoopGroupHolder;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
-import net.minecraft.core.component.DataComponents;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
@@ -74,7 +72,7 @@ public class RunScreen extends CompatScreen {
                     // Mojang discovers its address checker with ServiceLoader; the common
                     // pool otherwise uses a different loader from Fabric's game classes.
                     thread.setContextClassLoader(net.minecraft.client.multiplayer.resolver.ServerNameResolver.class.getClassLoader());
-                    if(!removed)pinger.pingServer(data,()->{},()->minecraft.execute(()->data.setState(data.protocol==net.minecraft.SharedConstants.getProtocolVersion()?ServerData.State.SUCCESSFUL:ServerData.State.INCOMPATIBLE)),EventLoopGroupHolder.remote(false));
+                    if(!removed)ClientCompat.pingServer(pinger,data,()->{},()->minecraft.execute(()->data.setState(data.protocol==net.minecraft.SharedConstants.getProtocolVersion()?ServerData.State.SUCCESSFUL:ServerData.State.INCOMPATIBLE)));
                 }catch(Exception | LinkageError e){data.setState(ServerData.State.UNREACHABLE);}
                 finally{thread.setContextClassLoader(previous);}
             });
@@ -99,7 +97,9 @@ public class RunScreen extends CompatScreen {
         if(!run.hasRun()){var lines=font.split(Component.literal(s.message),Math.min(width-20,260));for(int i=0;i<lines.size();i++)g.centeredText(font,lines.get(i),width/2,top+50+i*10,0xffdddddd);return;}
         int left=width/2-110,right=left+220;
         g.fill(left,top+18,right,top+70,0xaa171717);
-        Identifier image=icon!=null&&lastIcon!=null?icon.textureLocation():Identifier.withDefaultNamespace("textures/misc/unknown_server.png");
+        CompatId image=icon!=null&&lastIcon!=null
+                ?CompatId.fromNamespaceAndPath(icon.textureLocation().getNamespace(),icon.textureLocation().getPath())
+                :CompatId.withDefaultNamespace("textures/misc/unknown_server.png");
         GuiCompat.drawTexture(g,image,left+4,top+25,32,32);
         // Match the vanilla server-list entry: name, formatted MOTD, online and ping.
         int statusWidth=server!=null&&server.status!=null?font.width(server.status):0;
@@ -124,13 +124,13 @@ public class RunScreen extends CompatScreen {
                 for(int i=0;i<Math.min(2,lines.size());i++)g.text(font,lines.get(i),left+40,top+34+i*10,0xffaaaaaa);
             }
         }
-        Identifier signalIcon=Identifier.withDefaultNamespace("server_list/"+signal);
+        CompatId signalIcon=CompatId.withDefaultNamespace("server_list/"+signal);
         GuiCompat.drawSprite(g,signalIcon,right-12,top+22,10,8);
         if(server!=null&&server.playerList!=null&&!server.playerList.isEmpty()&&mx>=right-18-statusWidth&&mx<right-12&&my>=top+22&&my<top+32){
             g.setComponentTooltipForNextFrame(font,server.playerList,mx,my);
         }else if(mx>=right-12&&mx<right-2&&my>=top+22&&my<top+32&&server!=null){
             String tooltip=server.state()==ServerData.State.INCOMPATIBLE?"Версия сервера отличается":server.ping>=0?server.ping+" ms":"Нет ответа";
-            g.setTooltipForNextFrame(Component.literal(tooltip),mx,my);
+            g.setTooltipForNextFrame(font,Component.literal(tooltip),mx,my);
         }
         g.centeredText(font,"Цель: получить предмет",width/2,top+78,0xffdddddd);
         var item=TargetItem.resolve(run.targetId(),run.version());
@@ -151,14 +151,9 @@ public class RunScreen extends CompatScreen {
             graphics.item(new ItemStack(item), x, y);
             return;
         }
-        // Before any world is loaded the registry holder has no bound components, so the ordinary
-        // ItemStack(Item) constructor would read the unbound holder and fail. Render the item
-        // through its own model instead of guessing a PNG name: the model id is the item's
-        // registered id and a temporary UI-only stack never touches the global registry.
-        Identifier modelId = BuiltInRegistries.ITEM.getKey(item);
-        ItemStack preview = ItemCompat.previewStack(item);
-        preview.set(DataComponents.ITEM_MODEL, modelId);
-        graphics.item(preview, x, y);
+        // Before any world is loaded/registry components are bound, render the item through its
+        // version-specific compatibility preview instead of guessing a PNG name.
+        ItemCompat.drawUnboundPreview(graphics, item, x, y);
     }
 
     @Override public void onClose(){ClientCompat.setScreen(minecraft,parent);}

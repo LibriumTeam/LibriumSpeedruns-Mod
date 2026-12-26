@@ -6,15 +6,13 @@ import com.libriumteam.speedruns_mod.RunStateOwner;
 import com.libriumteam.speedruns_mod.TargetIdentity;
 import com.libriumteam.speedruns_mod.client.compat.ClientCompat;
 import com.libriumteam.speedruns_mod.client.compat.ClientEventsCompat;
-import com.libriumteam.speedruns_mod.client.compat.UiGraphics;
+import com.libriumteam.speedruns_mod.client.compat.CompatId;
 import com.libriumteam.speedruns_mod.client.compat.WidgetCompat;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.sounds.SoundEvents;
-import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.client.gui.components.Button;
@@ -132,7 +130,7 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
                 if(!s.busy&&System.currentTimeMillis()-heartbeat>30000){heartbeat=System.currentTimeMillis();s.event("heartbeat");}
             }
         });
-        ClientEventsCompat.addHudBefore(VanillaHudElements.CHAT,Identifier.fromNamespaceAndPath("speedruns-mod","run"),graphics->{
+        ClientEventsCompat.registerRunHud(CompatId.fromNamespaceAndPath("speedruns-mod","run"),graphics->{
             LibriumRealtime.INSTANCE.renderHud(graphics,net.minecraft.client.Minecraft.getInstance().font);
             RunStateOwner.Snapshot run=s.runSnapshot();
             if(!(run.locallyActive()||run.startPending()||s.startFailed||!s.resetNotice.isEmpty()))return;
@@ -172,5 +170,5 @@ public class LibriumSpeedrunsModClient implements ClientModInitializer {
         UiSound.play(client.getSoundManager(), SoundEvents.PLAYER_LEVELUP, 1.0F);
     }
 
-    private static int countTarget(net.minecraft.client.Minecraft client,RunStateOwner.Snapshot run){String clientId=TargetIdentity.clientItemId(run.targetId(),run.version());if(!TargetIdentity.isUsableInventoryTarget(clientId))return 0;var expected=TargetItem.resolve(run.targetId(),run.version());if(expected==Items.AIR)return 0;int count=0;for(var stack:client.player.getInventory().getNonEquipmentItems())if(!stack.isEmpty()&&stack.getItem()==expected)count+=stack.getCount();return count;}
+    private static int countTarget(net.minecraft.client.Minecraft client,RunStateOwner.Snapshot run){String clientId=TargetIdentity.clientItemId(run.targetId(),run.version());if(!TargetIdentity.isUsableInventoryTarget(clientId))return 0;var expected=TargetItem.resolve(run.targetId(),run.version());if(expected==Items.AIR)return 0;return ClientCompat.countInventoryItem(client.player,expected);}
 }

@@ -2,9 +2,9 @@ package com.libriumteam.speedruns_mod.client.compat;
 
 import java.util.function.Consumer;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.resources.Identifier;
 
 /** Minecraft 26.4.1 / Fabric API 0.170.1 event signature adapter. */
 public final class ClientEventsCompat {
@@ -24,7 +24,7 @@ public final class ClientEventsCompat {
                 listener.afterExtract(ignored, new UiGraphics(graphics), graphics.mouseX(), graphics.mouseY(), graphics.partialTicks()));
     }
 
-    public static void addHudBefore(Identifier before, Identifier id, Consumer<UiGraphics> renderer) {
-        HudElementRegistry.attachElementBefore(before, id, graphics -> renderer.accept(new UiGraphics(graphics)));
+    public static void registerRunHud(CompatId id, Consumer<UiGraphics> renderer) {
+        HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, id.unwrap(), graphics -> renderer.accept(new UiGraphics(graphics)));
     }
 }

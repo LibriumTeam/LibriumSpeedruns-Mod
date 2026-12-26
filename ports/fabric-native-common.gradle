@@ -1,0 +1,154 @@
+// Shared native Fabric port build for Java 21 / remapping Loom.
+// Per-version build.gradle applies this common script and one small test-mode script.
+// The mod version/group come from the repository root gradle.properties; ports do not duplicate them.
+
+import java.util.Properties
+
+def rootProperties = new Properties()
+def rootPropertiesFile = file('../../gradle.properties')
+if (!rootPropertiesFile.isFile()) {
+	throw new GradleException("Repository root gradle.properties is missing: ${rootPropertiesFile}")
+}
+rootPropertiesFile.withInputStream { input -> rootProperties.load(input) }
+def rootModVersion = rootProperties.getProperty('version')
+if (!rootModVersion) {
+	throw new GradleException("Root gradle.properties must define version")
+}
+version = rootModVersion
+group = rootProperties.getProperty('group', 'com.libriumteam.speedruns_mod')
+
+repositories {
+	mavenCentral()
+	maven {
+		url = "https://maven.terraformersmc.com/releases/"
+		content { includeGroup "com.terraformersmc" }
+	}
+}
+
+loom {
+	splitEnvironmentSourceSets()
+
+	runs {
+		client {
+			runDir "run/${project.minecraft_version}"
+		}
+	}
+
+	mods {
+		"speedruns-mod" {
+			sourceSet sourceSets.main
+			sourceSet sourceSets.client
+		}
+	}
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	mappings loom.officialMojangMappings()
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	// Loom 1.17 does not inject Fabric Loader's runtime libraries on the compile/runtime classpath.
+	implementation "org.ow2.asm:asm:9.10.1"
+	implementation "org.ow2.asm:asm-analysis:9.10.1"
+	implementation "org.ow2.asm:asm-commons:9.10.1"
+	implementation "org.ow2.asm:asm-tree:9.10.1"
+	implementation "org.ow2.asm:asm-util:9.10.1"
+	implementation "net.fabricmc:sponge-mixin:0.17.5+mixin.0.8.7"
+	implementation "io.github.llamalad7:mixinextras-fabric:0.5.5"
+	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+	modCompileOnly("com.terraformersmc:modmenu:${project.modmenu_version}") { transitive = false }
+
+	testImplementation platform('org.junit:junit-bom:5.13.4')
+	testImplementation 'org.junit.jupiter:junit-jupiter'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+test {
+	useJUnitPlatform {
+		if (providers.gradleProperty('modCiScenario').isPresent()) includeTags providers.gradleProperty('modCiScenario').get()
+	}
+}
+
+// Reuse the shared Java core, resources, client sources and contract tests from the repository root.
+// Only thin version-specific client API adapters differ; ports never copy backend contract logic.
+sourceSets {
+	main {
+		java.srcDirs = ['../../src/main/java']
+		resources.srcDirs = ['../../src/main/resources']
+	}
+	client {
+		java.srcDirs = ['../../src/client/java', "../../src/compat/${project.minecraft_version}/java"]
+		resources.srcDirs = ['../../src/client/resources']
+	}
+	test {
+		java.srcDirs = ['../../src/test/java']
+	}
+	integrationTest {
+		java.srcDirs = ['../../src/integrationTest/java']
+		compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+		runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
+	}
+}
+
+configurations {
+	integrationTestImplementation.extendsFrom testImplementation
+	integrationTestRuntimeOnly.extendsFrom testRuntimeOnly
+}
+
+tasks.register('integrationTest', Test) {
+	group = 'verification'
+	description = 'Runs the shared mod API contract tests against an isolated loopback backend.'
+	testClassesDirs = sourceSets.integrationTest.output.classesDirs
+	classpath = sourceSets.integrationTest.runtimeClasspath
+	useJUnitPlatform {
+		if (providers.gradleProperty('modCiScenario').isPresent()) includeTags providers.gradleProperty('modCiScenario').get()
+	}
+	shouldRunAfter test
+	testLogging {
+		events 'started', 'passed', 'failed', 'skipped'
+		exceptionFormat = 'full'
+		showStandardStreams = false
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = project.java_version.toString().toInteger()
+}
+
+java {
+	withSourcesJar()
+	sourceCompatibility = JavaVersion.toVersion(project.java_version.toString().toInteger())
+	targetCompatibility = JavaVersion.toVersion(project.java_version.toString().toInteger())
+}
+
+base { archivesName = "speedruns-mod-${project.minecraft_version}" }
+
+jar {
+	def projectName = project.name
+	inputs.property "projectName", projectName
+
+	from("../../LICENSE") {
+		rename { "${it}_$projectName"}
+	}
+}
+
+processResources {
+	def modVersion = project.version
+	def minecraftVersion = project.minecraft_version
+	def javaVersion = project.java_version
+	inputs.property "version", modVersion
+	inputs.property "minecraftVersion", minecraftVersion
+	inputs.property "javaVersion", javaVersion
+
+	filesMatching("fabric.mod.json") {
+		expand "version": modVersion, "minecraft_version": minecraftVersion, "java_version": javaVersion
+	}
+}
+
+jacocoTestReport {
+	dependsOn test, integrationTest
+	executionData files("${buildDir}/jacoco/test.exec", "${buildDir}/jacoco/integrationTest.exec")
+	reports {
+		xml.required = true
+		html.required = true
+	}
+}

@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "speedruns-mod-standalone",
+  "version": "1.0.0",
+  "name": "Librium Speedruns native ${minecraft_version} standalone client tests",
+  "description": "Isolated real-client standalone checks for Minecraft ${minecraft_version}. This test mod is not part of the release JAR.",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.libriumteam.speedruns_mod.standalone.StandaloneClientTests"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "${minecraft_version}",
+    "java": ">=${java_version}",
+    "fabric-api": "*",
+    "speedruns-mod": "*"
+  }
+}

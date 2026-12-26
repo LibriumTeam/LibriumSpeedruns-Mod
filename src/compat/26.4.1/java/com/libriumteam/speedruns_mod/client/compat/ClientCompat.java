@@ -2,13 +2,25 @@ package com.libriumteam.speedruns_mod.client.compat;
 
 import java.net.URI;
 import java.util.List;
+import java.util.function.Supplier;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.ServerStatusPinger;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.client.resources.sounds.SoundInstance;
+import net.minecraft.client.sounds.SoundManager;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.network.EventLoopGroupHolder;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.player.PlayerSkin;
+import net.minecraft.world.item.Item;
 import com.mojang.blaze3d.platform.InputConstants;
 
 /** Thin Minecraft 26.4.1 client API shims; no game logic lives here. */
@@ -19,16 +31,44 @@ public final class ClientCompat {
     public static void setScreen(Minecraft client, Screen screen) { client.gui.setScreen(screen); }
     public static Screen screen(Minecraft client) { return client.gui.screen(); }
     public static boolean hasOverlay(Minecraft client) { return client.gui.overlay() != null; }
-    public static KeyMapping newKeyMapping(String name, int keyCode, KeyMapping.Category category) {
-        return new KeyMapping(name, InputConstants.Type.KEYBOARD, keyCode, category);
+
+    public static KeyMapping registerOpenRunKey() {
+        KeyMapping.Category category = KeyMapping.Category.register(CompatId.fromNamespaceAndPath("speedruns-mod", "controls").unwrap());
+        KeyMapping mapping = new KeyMapping("key.speedruns-mod.open_run", InputConstants.Type.KEYBOARD, InputConstants.KEY_J, category);
+        return KeyMappingHelper.registerKeyMapping(mapping);
     }
-    public static KeyMapping registerKeyMapping(KeyMapping mapping) { return KeyMappingHelper.registerKeyMapping(mapping); }
+
     public static List<AbstractWidget> screenWidgets(Screen screen) { return Screens.getWidgets(screen); }
     public static void resetTitleTimes(Minecraft client) { client.gui.hud.resetTitleTimes(); }
     public static void setSubtitle(Minecraft client, Component text) { client.gui.hud.setSubtitle(text); }
     public static void setTitle(Minecraft client, Component text) { client.gui.hud.setTitle(text); }
     public static void sendSystemMessage(Minecraft client, Component text) { client.player.sendSystemMessage(text); }
-    public static void drawPlayerFace(UiGraphics graphics, net.minecraft.world.entity.player.PlayerSkin skin, int x, int y, int size) {
-        graphics.drawPlayerFace(skin, x, y, size);
+
+    public static Object createSkinLookup(Minecraft client) {
+        return client.getSkinManager().createLookup(client.getGameProfile(), true);
+    }
+
+    public static void drawPlayerFace(UiGraphics graphics, Object skinLookup, int x, int y, int size) {
+        if (skinLookup instanceof Supplier<?> supplier) {
+            Object skin = supplier.get();
+            if (skin instanceof PlayerSkin playerSkin) graphics.drawPlayerFace(playerSkin, x, y, size);
+        }
+    }
+
+    public static void pingServer(ServerStatusPinger pinger, ServerData data, Runnable onSuccess, Runnable onDone) throws Exception {
+        pinger.pingServer(data, onSuccess, onDone, EventLoopGroupHolder.remote(false));
+    }
+
+    public static int countInventoryItem(Player player, Item item) {
+        int count = 0;
+        for (var stack : player.getInventory().getNonEquipmentItems()) {
+            if (!stack.isEmpty() && stack.getItem() == item) count += stack.getCount();
+        }
+        return count;
+    }
+
+    public static void playUiSound(SoundManager manager, SoundEvent sound, float pitch) {
+        manager.play(new SimpleSoundInstance(sound.location(), SoundSource.UI, 0.25F, pitch,
+                SoundInstance.createUnseededRandom(), false, 0, SoundInstance.Attenuation.NONE, 0.0, 0.0, 0.0, true));
     }
 }

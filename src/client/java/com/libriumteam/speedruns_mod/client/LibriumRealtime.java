@@ -12,7 +12,6 @@ import com.libriumteam.speedruns_mod.RunData;
 import com.libriumteam.speedruns_mod.RunStateOwner;
 import com.libriumteam.speedruns_mod.client.compat.ClientCompat;
 import com.libriumteam.speedruns_mod.client.compat.UiGraphics;
-import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -20,7 +19,6 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvents;
 
 import java.net.URI;
@@ -85,8 +83,7 @@ public final class LibriumRealtime {
 
     public void start() {
         if (openKey == null) {
-            KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("speedruns-mod", "controls"));
-            openKey = ClientCompat.registerKeyMapping(ClientCompat.newKeyMapping("key.speedruns-mod.open_run", InputConstants.KEY_J, category));
+            openKey = ClientCompat.registerOpenRunKey();
         }
         manualStop = false;
         if (service.hasStoredSession()) scheduleConnect(0L, false);

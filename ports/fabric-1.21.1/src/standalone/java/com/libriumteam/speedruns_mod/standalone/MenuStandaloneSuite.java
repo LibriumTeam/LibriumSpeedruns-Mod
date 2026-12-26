@@ -1,0 +1,266 @@
+package com.libriumteam.speedruns_mod.standalone;
+
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.libriumteam.speedruns_mod.client.LibriumScreen;
+import com.libriumteam.speedruns_mod.client.LibriumService;
+import com.libriumteam.speedruns_mod.client.compat.ClientCompat;
+import com.libriumteam.speedruns_mod.integration.ClientRuntime;
+import com.mojang.blaze3d.platform.InputConstants;
+import java.io.IOException;
+import java.lang.reflect.Method;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.network.chat.Component;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/** Second isolated real 1.21.1 process for E2E-16 and E2E-18; test-only, never in the release JAR. */
+final class MenuStandaloneSuite {
+    private static final Logger LOGGER = LoggerFactory.getLogger("speedruns-mod-standalone-menu");
+    private static final String MODS_SCREEN = "com.terraformersmc.modmenu.gui.ModsScreen";
+
+    private MenuStandaloneSuite() { }
+
+    static void run(ClientHarness h, NativeGameEvidence evidence) throws Exception {
+        final int apiPort = SafetyGuard.apiPort();
+        JsonObject observations = new JsonObject();
+        observations.addProperty("suite", "menu");
+        observations.addProperty("generatedAt", Instant.now().toString());
+        observations.addProperty("pid", ProcessHandle.current().pid());
+        observations.addProperty("gameDir", FabricPaths.gameDir().getFileName().toString());
+        observations.addProperty("minecraftVersion", ClientRuntime.minecraftVersion());
+        observations.addProperty("modVersion", ClientRuntime.speedrunsModVersion());
+        observations.addProperty("fabricLoaderVersion", ClientRuntime.loaderVersion());
+        observations.addProperty("fabricApiVersion", ClientRuntime.fabricApiVersion());
+        observations.addProperty("javaVersion", System.getProperty("java.version"));
+        observations.addProperty("api", "http://127.0.0.1:" + apiPort + "/speedruns");
+        observations.addProperty("modMenuLoaded", FabricLoader.getInstance().isModLoaded("modmenu"));
+        observations.add("runtime", ClientRuntime.snapshot());
+        boolean completed = false;
+        try {
+            ClientRuntime.writeArtifact("menu", Path.of(System.getProperty("speedruns.test.artifactDir", "build/ci/logs/metadata")));
+            evidence.check("SAFETY-LOOPBACK", "Preserved refresh-only loopback config and seeded session verified before any click", SafetyGuard::verifyMenuSession);
+            h.waitForScreen(TitleScreen.class, 600);
+            h.waitFor("no startup overlay", c -> !ClientCompat.hasOverlay(c), 200);
+            h.waitTicks(20);
+            runRestartCheck(h, evidence, observations, apiPort);
+            runModMenuCheck(h, evidence, observations);
+            completed = true;
+            evidence.complete();
+        } catch (IOException persistenceFailure) {
+            throw new java.io.UncheckedIOException(persistenceFailure);
+        } finally {
+            observations.addProperty("completed", completed);
+            writeObservations(observations);
+            evidence.writeJUnit();
+        }
+    }
+
+    private static void runRestartCheck(ClientHarness h, NativeGameEvidence evidence, JsonObject observations, int apiPort) {
+        evidence.check("E2E-16", "New real 1.21.1 client restores the preserved refresh-only session with one refresh+me and no new device-code", () -> {
+            ClientRuntime.requireExpectedRuntime(true);
+            LibriumService service = LibriumService.INSTANCE;
+            h.waitFor("restored account", c -> service.nickname.equals("TestRunner") && !service.busy, 400);
+            h.waitTicks(30);
+            require(service.hasStoredSession(), "restored session is missing in the new client process");
+            require("TestRunner".equals(service.nickname), "restored nickname mismatch: " + service.nickname);
+            JsonObject audit = fetchAudit(apiPort);
+            require(audit.get("seededFromPreviousConfig").getAsBoolean(), "fixture was not seeded from the preserved config");
+            require(audit.get("previousConfigRefreshOnly").getAsBoolean(), "preserved config was not refresh-only");
+            require(audit.get("previousConfigLoopback").getAsBoolean(), "preserved config was not loopback-only");
+            require(audit.get("previousConfigTokenApiBound").getAsBoolean(), "preserved refresh token was not bound to loopback API");
+            require(audit.get("seedRefreshUsed").getAsBoolean(), "fixture did not accept the preserved refresh value");
+            require(audit.get("refreshRotated").getAsBoolean(), "refresh did not rotate the fixture refresh token");
+            int refreshPosts = audit.get("refreshPosts").getAsInt();
+            int meGets = audit.get("meGets").getAsInt();
+            int devicePosts = audit.get("devicePosts").getAsInt();
+            int tokenPosts = audit.get("tokenPosts").getAsInt();
+            require(refreshPosts == 1 && audit.get("refreshOk").getAsBoolean(), "expected exactly one successful refresh, posts=" + refreshPosts);
+            require(meGets == 1 && audit.get("meOk").getAsBoolean(), "expected exactly one successful me, gets=" + meGets);
+            require(devicePosts == 0, "new device-code request occurred after restart: " + devicePosts);
+            require(tokenPosts == 0, "device token endpoint was called after restart: " + tokenPosts);
+            require("TestRunner".equals(audit.get("currentNickname").getAsString()), "fixture nickname mismatch");
+            require(audit.get("storedConfigPresent").getAsBoolean() && audit.get("storedConfigHasRefresh").getAsBoolean(),
+                    "rotated refresh token was not persisted to the isolated config");
+            require(audit.get("storedConfigNoAccessToken").getAsBoolean(), "rotated config persisted an access token");
+            require(audit.get("storedConfigTokenApiBound").getAsBoolean(), "rotated refresh token is not bound to loopback API");
+            require(audit.get("storedConfigRefreshChanged").getAsBoolean(), "persisted refresh token did not rotate");
+
+            ClientHarness.ButtonInfo entry = h.computeButton("Librium Speedruns");
+            require(entry != null && entry.visible() && entry.active(), "Librium title entry unavailable after restart");
+            h.click(entry);
+            h.waitForScreen(LibriumScreen.class, 200);
+            h.waitFor("restored nickname button", c -> h.findButton(c.screen, "TestRunner") != null, 200);
+            h.waitTicks(2);
+            h.takeScreenshot("e2e-16-restarted-linked-account");
+            observations.add("restart", audit.deepCopy());
+            h.pressKey(InputConstants.KEY_ESCAPE);
+            h.waitForScreen(TitleScreen.class, 200);
+            h.waitTicks(2);
+        });
+    }
+
+    private static void runModMenuCheck(ClientHarness h, NativeGameEvidence evidence, JsonObject observations) {
+        evidence.check("E2E-18", "Real Mod Menu opens Librium add-on settings through the standard modmenu entrypoint", () -> {
+            require(FabricLoader.getInstance().isModLoaded("modmenu"), "Mod Menu is not loaded in the Mod Menu profile");
+            require(FabricLoader.getInstance().isModLoaded("speedruns-mod"), "production mod is not loaded");
+            ClientRuntime.requireExpectedRuntime(true);
+            String version = FabricLoader.getInstance().getModContainer("modmenu").orElseThrow().getMetadata().getVersion().getFriendlyString();
+            require(ClientRuntime.expectedModMenuVersion().equals(version), "unexpected Mod Menu version: " + version);
+            h.waitForScreen(TitleScreen.class, 200);
+            h.waitTicks(2);
+            String modsLabel = modMenuButtonLabel();
+            ClientHarness.ButtonInfo mods = h.computeButton(modsLabel);
+            require(mods != null && mods.visible() && mods.active(), "Mod Menu title button missing: label=" + modsLabel);
+            h.click(mods);
+            h.waitForScreen("ModsScreen", screen -> screen.getClass().getName().equals(MODS_SCREEN), 200);
+            h.waitTicks(3);
+            h.takeScreenshot("e2e-18-modmenu-opened");
+            double[] searchTarget = h.onClient(c -> {
+                for (Object child : c.screen.children()) {
+                    if (child instanceof net.minecraft.client.gui.components.AbstractWidget widget
+                            && widget instanceof net.minecraft.client.gui.components.EditBox && widget.active && widget.visible) {
+                        return new double[] {widget.getX() + widget.getWidth() / 2.0, widget.getY() + widget.getHeight() / 2.0};
+                    }
+                }
+                return null;
+            });
+            require(searchTarget != null, "Mod Menu search field not found");
+            h.clickGui(searchTarget[0], searchTarget[1]);
+            h.waitTicks(1);
+            h.typeChars("Librium");
+            h.waitTicks(4);
+            double[] entryTarget = h.onClient(c -> {
+                if (!(c.screen != null && c.screen.getClass().getName().equals(MODS_SCREEN))) return null;
+                try {
+                    Object list = ClientHarness.readField(c.screen, "modList");
+                    Object children = ClientHarness.invokeNoArg(list, "children");
+                    if (!(children instanceof List<?> entries)) return null;
+                    for (int index = 0; index < entries.size(); index++) {
+                        Object entry = entries.get(index);
+                        Object mod = ClientHarness.invokeNoArg(entry, "getMod");
+                        Object id = ClientHarness.invokeNoArg(mod, "getId");
+                        if (!"speedruns-mod".equals(id)) continue;
+                        int rowLeft = (int) ClientHarness.invokeNoArg(list, "getRowLeft");
+                        int rowWidth = (int) ClientHarness.invokeNoArg(list, "getRowWidth");
+                        int rowTop = (int) ClientHarness.invokeWithArgs(list, "getRowTop", index);
+                        int rowBottom = (int) ClientHarness.invokeWithArgs(list, "getRowBottom", index);
+                        double x = rowLeft + Math.min(80, Math.max(24, rowWidth / 4.0));
+                        double y = rowTop + Math.max(8, (rowBottom - rowTop) / 2.0);
+                        return new double[] {x, y};
+                    }
+                    return null;
+                } catch (RuntimeException failure) {
+                    throw failure;
+                }
+            });
+            require(entryTarget != null, "Librium Speedruns entry not found in Mod Menu list");
+            h.clickGui(entryTarget[0], entryTarget[1]);
+            h.waitTicks(3);
+            String selectedId = h.onClient(c -> {
+                Object selected = ClientHarness.invokeNoArg(c.screen, "getSelectedEntry");
+                Object selectedMod = selected == null ? null : ClientHarness.invokeNoArg(selected, "getMod");
+                return selectedMod == null ? "" : String.valueOf(ClientHarness.invokeNoArg(selectedMod, "getId"));
+            });
+            require("speedruns-mod".equals(selectedId), "Mod Menu did not select the Librium Speedruns entry: " + selectedId);
+            require(h.onClient(c -> ClientHarness.invokeWithArgs(c.screen, "getModHasConfigScreen", "speedruns-mod") instanceof Boolean value && value),
+                    "Mod Menu does not expose the Librium config screen");
+            // Mod Menu 11.0.3 exposes its standard configure entry as an icon button field.
+            h.waitFor("Mod Menu configure button", c -> {
+                Object button = ClientHarness.readField(c.screen, "configureButton");
+                return button instanceof net.minecraft.client.gui.components.Button widget
+                        && com.libriumteam.speedruns_mod.client.compat.WidgetCompat.isVisible(widget) && widget.active;
+            }, 100);
+            h.waitTicks(2);
+            h.takeScreenshot("e2e-18-modmenu-librium-selected");
+            ClientHarness.ButtonInfo configure = h.onClient(c -> {
+                net.minecraft.client.gui.components.Button widget =
+                        (net.minecraft.client.gui.components.Button) ClientHarness.readField(c.screen, "configureButton");
+                double scaleX = (double) c.getWindow().getScreenWidth() / c.getWindow().getGuiScaledWidth();
+                double scaleY = (double) c.getWindow().getScreenHeight() / c.getWindow().getGuiScaledHeight();
+                return new ClientHarness.ButtonInfo(widget.getX(), widget.getY(), widget.getWidth(), widget.getHeight(),
+                        widget.visible, widget.active, scaleX, scaleY, widget.getMessage().getString());
+            });
+            require(configure != null && configure.visible() && configure.active(), "Mod Menu configure button is not active for Librium");
+            h.click(configure);
+            h.waitForScreen(LibriumScreen.class, 200);
+            h.waitTicks(2);
+            boolean parentIsModsScreen = h.onClient(c -> {
+                Object parent = ClientHarness.readField(c.screen, "parent");
+                return parent != null && parent.getClass().getName().equals(MODS_SCREEN);
+            });
+            require(parentIsModsScreen, "Librium settings screen was not opened with ModsScreen as its parent");
+            List<String> screenLabels = h.labels();
+            require(screenLabels.contains("Ваше задание") && screenLabels.contains("Открыть сайт Librium"),
+                    "Mod Menu opened an unexpected screen: " + screenLabels);
+            h.takeScreenshot("e2e-18-modmenu-librium-settings");
+
+            JsonObject modMenu = new JsonObject();
+            modMenu.addProperty("loaded", true);
+            modMenu.addProperty("version", version);
+            modMenu.addProperty("titleButtonLabel", modsLabel);
+            modMenu.addProperty("modsScreenOpened", true);
+            modMenu.addProperty("libriumEntrySelected", true);
+            modMenu.addProperty("configureActive", true);
+            modMenu.addProperty("configureOpenedLibriumScreen", true);
+            modMenu.addProperty("parentIsModsScreen", parentIsModsScreen);
+            modMenu.addProperty("entrypoint", "com.libriumteam.speedruns_mod.client.LibriumModMenu");
+            observations.add("modMenu", modMenu);
+
+            h.pressKey(InputConstants.KEY_ESCAPE);
+            h.waitForScreen("ModsScreen after escape", screen -> screen.getClass().getName().equals(MODS_SCREEN), 200);
+            h.pressKey(InputConstants.KEY_ESCAPE);
+            h.waitForScreen(TitleScreen.class, 200);
+            h.waitTicks(2);
+        });
+    }
+
+    private static String modMenuButtonLabel() throws Exception {
+        Class<?> api = Class.forName("com.terraformersmc.modmenu.api.ModMenuApi");
+        Method create = api.getMethod("createModsButtonText");
+        Object value = create.invoke(null);
+        require(value instanceof Component, "Mod Menu button label is not a Minecraft component");
+        return ((Component) value).getString();
+    }
+
+    private static JsonObject fetchAudit(int apiPort) throws Exception {
+        HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(5)).build();
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + apiPort + "/__modci/audit"))
+                .timeout(Duration.ofSeconds(5)).GET().build();
+        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        require(response.statusCode() == 200, "fixture audit endpoint failed: HTTP " + response.statusCode());
+        JsonObject root = JsonParser.parseString(response.body()).getAsJsonObject();
+        require(root.has("success") && root.get("success").getAsBoolean() && root.has("data"), "fixture audit envelope is invalid");
+        return root.getAsJsonObject("data");
+    }
+
+    private static void writeObservations(JsonObject observations) {
+        try {
+            Path artifact = Path.of(System.getProperty("speedruns.test.artifactDir", "build/ci/logs/metadata"))
+                    .resolve("restart-menu-observations.json");
+            Files.createDirectories(artifact.getParent());
+            Files.writeString(artifact, new GsonBuilder().setPrettyPrinting().create().toJson(observations), StandardCharsets.UTF_8);
+            LOGGER.info("Restart/Mod Menu menu-profile observations written: {}", artifact.getFileName());
+        } catch (IOException | RuntimeException failure) {
+            System.err.println("Failed to write restart/menu observations: " + failure);
+        }
+    }
+
+    private static void require(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+}

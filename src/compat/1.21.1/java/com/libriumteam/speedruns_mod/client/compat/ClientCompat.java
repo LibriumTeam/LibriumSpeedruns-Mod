@@ -1,0 +1,75 @@
+package com.libriumteam.speedruns_mod.client.compat;
+
+import java.net.URI;
+import java.util.List;
+import java.util.function.Supplier;
+import com.mojang.blaze3d.platform.InputConstants;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.screen.v1.Screens;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.ServerStatusPinger;
+import net.minecraft.client.resources.PlayerSkin;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.client.resources.sounds.SoundInstance;
+import net.minecraft.client.sounds.SoundManager;
+import net.minecraft.network.chat.Component;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
+
+/** Thin Minecraft 1.21.1 client API shims; no game logic lives here. */
+public final class ClientCompat {
+    private ClientCompat() { }
+
+    public static void openUri(URI uri) throws Exception { net.minecraft.Util.getPlatform().openUri(uri); }
+    public static void setScreen(Minecraft client, Screen screen) { client.setScreen(screen); }
+    public static Screen screen(Minecraft client) { return client.screen; }
+    public static boolean hasOverlay(Minecraft client) { return client.getOverlay() != null; }
+
+    public static KeyMapping registerOpenRunKey() {
+        KeyMapping mapping = new KeyMapping("key.speedruns-mod.open_run", InputConstants.Type.KEYSYM, InputConstants.KEY_J,
+                "key.category.speedruns-mod.controls");
+        return KeyBindingHelper.registerKeyBinding(mapping);
+    }
+
+    public static List<AbstractWidget> screenWidgets(Screen screen) { return Screens.getButtons(screen); }
+    public static void resetTitleTimes(Minecraft client) { client.gui.resetTitleTimes(); }
+    public static void setSubtitle(Minecraft client, Component text) { client.gui.setSubtitle(text); }
+    public static void setTitle(Minecraft client, Component text) { client.gui.setTitle(text); }
+    public static void sendSystemMessage(Minecraft client, Component text) { client.player.displayClientMessage(text, false); }
+
+    public static Object createSkinLookup(Minecraft client) {
+        return client.getSkinManager().lookupInsecure(client.getGameProfile());
+    }
+
+    public static void drawPlayerFace(UiGraphics graphics, Object skinLookup, int x, int y, int size) {
+        if (skinLookup instanceof Supplier<?> supplier) {
+            Object skin = supplier.get();
+            if (skin instanceof PlayerSkin playerSkin) graphics.drawPlayerFace(playerSkin, x, y, size);
+        }
+    }
+
+    public static void pingServer(ServerStatusPinger pinger, ServerData data, Runnable onSuccess, Runnable onDone) throws Exception {
+        pinger.pingServer(data, onSuccess, onDone);
+    }
+
+    public static int countInventoryItem(Player player, Item item) {
+        int count = 0;
+        var inventory = player.getInventory();
+        for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
+            var stack = inventory.getItem(slot);
+            if (!stack.isEmpty() && stack.getItem() == item) count += stack.getCount();
+        }
+        return count;
+    }
+
+    public static void playUiSound(SoundManager manager, SoundEvent sound, float pitch) {
+        manager.play(new SimpleSoundInstance(sound.getLocation(), SoundSource.MASTER, 0.25F, pitch,
+                SoundInstance.createUnseededRandom(), false, 0, SoundInstance.Attenuation.NONE, 0.0, 0.0, 0.0, true));
+    }
+}
