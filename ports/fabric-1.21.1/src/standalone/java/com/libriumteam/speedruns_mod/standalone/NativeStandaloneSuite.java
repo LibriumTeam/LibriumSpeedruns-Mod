@@ -21,7 +21,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
@@ -41,12 +43,13 @@ import net.minecraft.world.item.Items;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** Real Minecraft 1.21.1 + Fabric standalone checks against shared loopback fixtures. */
+/** Real Minecraft + Fabric standalone checks against shared loopback fixtures. */
 final class NativeStandaloneSuite {
     private static final Logger LOGGER = LoggerFactory.getLogger("speedruns-mod-standalone");
     private static final String DIORITE_SLAB = "minecraft:diorite_slab";
     private static final String DIORITE_NAME = "Диоритовая плита";
     private static final int ICON_PIXEL_THRESHOLD = 40;
+    private static final double BACKGROUND_LEAK_THRESHOLD = 0.06;
 
     private NativeStandaloneSuite() { }
 
@@ -56,8 +59,9 @@ final class NativeStandaloneSuite {
         ClientRuntime.writeArtifact(suite, artifactDir);
         try {
             evidence.check("SAFETY-LOOPBACK", "Isolated run directory, loopback config/service URLs, empty session and local server address verified before any click", SafetyGuard::verifyNoSession);
-            smoke(harness, evidence);
-            runStandardFlow(harness, evidence, full);
+            List<Path> backgroundFrames = new ArrayList<>();
+            smoke(harness, evidence, backgroundFrames);
+            runStandardFlow(harness, evidence, full, backgroundFrames);
             try { evidence.complete(); }
             catch (IOException persistenceFailure) { throw new java.io.UncheckedIOException(persistenceFailure); }
         } finally {
@@ -65,15 +69,15 @@ final class NativeStandaloneSuite {
         }
     }
 
-    private static void smoke(ClientHarness h, NativeGameEvidence evidence) {
-        evidence.check("GAME-01", "Minecraft 1.21.1 window reaches the main menu", () -> {
+    private static void smoke(ClientHarness h, NativeGameEvidence evidence, List<Path> backgroundFrames) {
+        evidence.check("GAME-01", "Minecraft " + ClientRuntime.minecraftVersion() + " window reaches the main menu", () -> {
             h.waitForScreen(TitleScreen.class, 600);
             require(h.onClient(c -> c.getWindow().getWindow() != 0L && c.getWindow().getGuiScaledWidth() > 0), "window handle is missing");
             h.waitFor("title screen widgets", c -> !ClientCompat.screenWidgets(c.screen).isEmpty(), 200);
             h.waitFor("no startup overlay", c -> !ClientCompat.hasOverlay(c), 200);
             h.waitTicks(20);
         });
-        evidence.check("GAME-02", "Fabric loaded the native 1.21.1 production mod built on Java 21", () -> {
+        evidence.check("GAME-02", "Fabric loaded the native " + ClientRuntime.minecraftVersion() + " production mod built on Java " + ClientRuntime.minimumJavaVersion(), () -> {
             require(FabricLoader.getInstance().isModLoaded("speedruns-mod"), "speedruns-mod is not loaded");
             String version = FabricLoader.getInstance().getModContainer("speedruns-mod").orElseThrow().getMetadata().getVersion().getFriendlyString();
             require(ClientRuntime.expectedModVersion().equals(version),
@@ -101,7 +105,7 @@ final class NativeStandaloneSuite {
             h.click(entry);
             h.waitForScreen(LibriumScreen.class, 200);
             h.waitTicks(2);
-            h.takeScreenshot("native-01-speedruns-menu");
+            backgroundFrames.add(h.takeScreenshot("native-01-speedruns-menu"));
             List<String> labels = h.labels();
             require(labels.contains("Привязать аккаунт"), "pairing action missing: " + labels);
             require(labels.contains("Ваше задание"), "assignment action missing: " + labels);
@@ -113,7 +117,7 @@ final class NativeStandaloneSuite {
             h.waitTicks(1);
             require(h.computeButton("Librium Speedruns") != null, "title entry did not return after closing the screen");
         });
-        evidence.check("E2E-19", "Real 1.21.1 client without Mod Menu exposes Librium from the title screen", () -> {
+        evidence.check("E2E-19", "Real " + ClientRuntime.minecraftVersion() + " client without Mod Menu exposes Librium from the title screen", () -> {
             require(FabricLoader.getInstance().isModLoaded("speedruns-mod"), "production mod is not loaded");
             require(!FabricLoader.getInstance().isModLoaded("modmenu"), "Mod Menu must not be loaded in the standard profile");
             h.waitForScreen(TitleScreen.class, 200);
@@ -123,7 +127,7 @@ final class NativeStandaloneSuite {
         });
     }
 
-    private static void runStandardFlow(ClientHarness h, NativeGameEvidence evidence, boolean full) {
+    private static void runStandardFlow(ClientHarness h, NativeGameEvidence evidence, boolean full, List<Path> backgroundFrames) {
         final int port = SafetyGuard.apiPort();
         final String serverAddress = SafetyGuard.serverAddress();
         LocalLibriumBackend backend = null;
@@ -146,7 +150,7 @@ final class NativeStandaloneSuite {
                 h.waitForScreen(LinkAccountScreen.class, 200);
                 h.waitFor("device code response", c -> api.requests("/mod/auth/device").size() == devicesBefore + 1 && !service.code().isEmpty(), 400);
                 require(!service.hasStoredSession(), "unapproved device must not establish a session");
-                h.takeScreenshot("native-02-pairing-code");
+                backgroundFrames.add(h.takeScreenshot("native-02-pairing-code"));
                 api.approve(api.latestUserCode(), true);
                 h.clickLabel("Проверить подтверждение");
                 h.waitFor("approved pairing", c -> service.nickname.equals("TestRunner") && !service.busy, 400);
@@ -196,7 +200,7 @@ final class NativeStandaloneSuite {
                 require(DIORITE_SLAB.equals(service.targetId()), "targetId differs from assignment: " + service.targetId());
                 require(service.runSnapshot().version().equals(ClientRuntime.minecraftVersion()), "catalog version mismatch");
                 h.waitTicks(5);
-                h.takeScreenshot("native-04-assignment-diorite-slab");
+                backgroundFrames.add(h.takeScreenshot("native-04-assignment-diorite-slab"));
                 require(h.onClient(c -> TargetItem.resolve(DIORITE_SLAB, ClientRuntime.minecraftVersion()) == Items.DIORITE_SLAB),
                         "TargetItem did not resolve minecraft:diorite_slab");
                 String expectedName = h.onClient(c -> new ItemStack(Items.DIORITE_SLAB).getHoverName().getString());
@@ -214,7 +218,32 @@ final class NativeStandaloneSuite {
                         "minecraft:diorite_slab rendered no light near-neutral slab pixels: lightNeutral=" + lightNeutral);
             });
 
-            evidence.check("NATIVE-START-AFTER-JOIN", "Temporary matching 1.21.1 dedicated server starts and start is sent only after real join", () -> {
+            if ("1.20.1".equals(ClientRuntime.minecraftVersion())) {
+                evidence.check("NATIVE-UI-BACKGROUND", "1.20.1 menu, pairing and assignment screens render the stock background without parent UI bleed-through", () -> {
+                    require(!backgroundFrames.isEmpty(), "no native UI background frames were captured");
+                    int[] layout = h.onClient(c -> new int[] {
+                            Math.max(1, (int) Math.round(c.getWindow().getGuiScale())),
+                            c.getWindow().getGuiScaledWidth(),
+                            c.getWindow().getGuiScaledHeight()
+                    });
+                    double worstLeak = 0.0;
+                    String worstFrame = "";
+                    for (Path frame : backgroundFrames) {
+                        require(Files.isRegularFile(frame), "UI background frame is missing: " + frame);
+                        double leak = ClientHarness.backgroundLeakFraction(frame, layout[0], layout[1], layout[2]);
+                        if (leak > worstLeak) {
+                            worstLeak = leak;
+                            worstFrame = frame.getFileName().toString();
+                        }
+                    }
+                    require(worstLeak <= BACKGROUND_LEAK_THRESHOLD,
+                            "parent UI/background bleed detected outside the centred layout: frame=" + worstFrame
+                                    + " leakFraction=" + String.format(Locale.ROOT, "%.3f", worstLeak)
+                                    + " threshold=" + BACKGROUND_LEAK_THRESHOLD);
+                });
+            }
+
+            evidence.check("NATIVE-START-AFTER-JOIN", "Temporary matching " + ClientRuntime.minecraftVersion() + " dedicated server starts and start is sent only after real join", () -> {
                 require(api.requests("/mod/runs/" + issued.id + "/events").isEmpty(), "event before clicking connect");
                 Screen productScreen = h.onClient(c -> c.screen);
                 DedicatedServerProcess server = new DedicatedServerProcess(h.runDir(),
@@ -267,7 +296,7 @@ final class NativeStandaloneSuite {
                 h.runOnClient(() -> {
                     Minecraft client = h.rawClient();
                     if (client.getConnection() != null) {
-                        client.getConnection().getConnection().disconnect(Component.literal("Native 1.21.1 pause check"));
+                        client.getConnection().getConnection().disconnect(Component.literal("Native " + ClientRuntime.minecraftVersion() + " pause check"));
                     }
                 });
                 h.waitFor("disconnected world", c -> c.player == null && c.level == null

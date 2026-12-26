@@ -25,7 +25,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Real-client driver for Minecraft 1.21.1. It waits on real client ticks, dispatches actions on the
+ * Real-client driver for native Fabric ports. It waits on real client ticks, dispatches actions on the
  * render thread and injects GUI input through the real MouseHandler/KeyboardHandler callbacks.
  */
 final class ClientHarness {
@@ -363,6 +363,35 @@ final class ClientHarness {
                 }
             }
             return lightNeutral;
+        } catch (Exception failure) {
+            throw new RuntimeException(failure);
+        }
+    }
+
+    static double backgroundLeakFraction(Path screenshot, int scale, int guiWidth, int guiHeight) {
+        try {
+            BufferedImage image = javax.imageio.ImageIO.read(screenshot.toFile());
+            if (image == null) throw new IllegalStateException("Screenshot is not a readable image: " + screenshot);
+            // All native product screens keep their interactive layout within a centred 220 GUI px column.
+            // Side strips must therefore show only the stock dim background, never bright parent UI/panorama.
+            int centralHalf = 112;
+            int leftEnd = Math.max(0, (guiWidth / 2 - centralHalf) * scale);
+            int rightStart = Math.min(image.getWidth(), (guiWidth / 2 + centralHalf) * scale);
+            int sampled = 0;
+            int leak = 0;
+            for (int py = 0; py < image.getHeight(); py += 2) {
+                for (int px = 0; px < image.getWidth(); px += 2) {
+                    if (px >= leftEnd && px < rightStart) continue;
+                    int pixel = image.getRGB(px, py);
+                    int r = (pixel >>> 16) & 0xFF, g = (pixel >>> 8) & 0xFF, b = pixel & 0xFF;
+                    int max = Math.max(r, Math.max(g, b));
+                    int min = Math.min(r, Math.min(g, b));
+                    double luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                    sampled++;
+                    if (luminance > 95 || max > 120 || (max - min > 35 && max > 90)) leak++;
+                }
+            }
+            return sampled == 0 ? 1.0 : (double) leak / sampled;
         } catch (Exception failure) {
             throw new RuntimeException(failure);
         }

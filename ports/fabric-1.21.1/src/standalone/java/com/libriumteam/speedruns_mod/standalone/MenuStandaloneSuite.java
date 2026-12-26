@@ -20,15 +20,17 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.network.chat.Component;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** Second isolated real 1.21.1 process for E2E-16 and E2E-18; test-only, never in the release JAR. */
+/** Second isolated real client process for E2E-16 and E2E-18; test-only, never in the release JAR. */
 final class MenuStandaloneSuite {
     private static final Logger LOGGER = LoggerFactory.getLogger("speedruns-mod-standalone-menu");
     private static final String MODS_SCREEN = "com.terraformersmc.modmenu.gui.ModsScreen";
@@ -71,7 +73,7 @@ final class MenuStandaloneSuite {
     }
 
     private static void runRestartCheck(ClientHarness h, NativeGameEvidence evidence, JsonObject observations, int apiPort) {
-        evidence.check("E2E-16", "New real 1.21.1 client restores the preserved refresh-only session with one refresh+me and no new device-code", () -> {
+        evidence.check("E2E-16", "New real " + ClientRuntime.minecraftVersion() + " client restores the preserved refresh-only session with one refresh+me and no new device-code", () -> {
             ClientRuntime.requireExpectedRuntime(true);
             LibriumService service = LibriumService.INSTANCE;
             h.waitFor("restored account", c -> service.nickname.equals("TestRunner") && !service.busy, 400);
@@ -177,23 +179,24 @@ final class MenuStandaloneSuite {
                 return selectedMod == null ? "" : String.valueOf(ClientHarness.invokeNoArg(selectedMod, "getId"));
             });
             require("speedruns-mod".equals(selectedId), "Mod Menu did not select the Librium Speedruns entry: " + selectedId);
-            require(h.onClient(c -> ClientHarness.invokeWithArgs(c.screen, "getModHasConfigScreen", "speedruns-mod") instanceof Boolean value && value),
+            require(h.onClient(c -> modHasConfigScreen(c.screen, "speedruns-mod")),
                     "Mod Menu does not expose the Librium config screen");
-            // Mod Menu 11.0.3 exposes its standard configure entry as an icon button field.
+            // Mod Menu 11.0.3 exposes its configure entry as an icon button field;
+            // Mod Menu 7.2.2 (Minecraft 1.20.1) adds it as an anonymous ModsScreen$1 ImageButton.
             h.waitFor("Mod Menu configure button", c -> {
-                Object button = ClientHarness.readField(c.screen, "configureButton");
-                return button instanceof net.minecraft.client.gui.components.Button widget
-                        && com.libriumteam.speedruns_mod.client.compat.WidgetCompat.isVisible(widget) && widget.active;
+                AbstractWidget widget = findModMenuConfigureButton(c.screen);
+                return widget != null && isWidgetVisible(widget) && widget.active;
             }, 100);
             h.waitTicks(2);
             h.takeScreenshot("e2e-18-modmenu-librium-selected");
             ClientHarness.ButtonInfo configure = h.onClient(c -> {
-                net.minecraft.client.gui.components.Button widget =
-                        (net.minecraft.client.gui.components.Button) ClientHarness.readField(c.screen, "configureButton");
+                AbstractWidget widget = findModMenuConfigureButton(c.screen);
                 double scaleX = (double) c.getWindow().getScreenWidth() / c.getWindow().getGuiScaledWidth();
                 double scaleY = (double) c.getWindow().getScreenHeight() / c.getWindow().getGuiScaledHeight();
                 return new ClientHarness.ButtonInfo(widget.getX(), widget.getY(), widget.getWidth(), widget.getHeight(),
-                        widget.visible, widget.active, scaleX, scaleY, widget.getMessage().getString());
+                        isWidgetVisible(widget), widget.active, scaleX, scaleY,
+                        widget instanceof net.minecraft.client.gui.components.Button button
+                                ? button.getMessage().getString() : "");
             });
             require(configure != null && configure.visible() && configure.active(), "Mod Menu configure button is not active for Librium");
             h.click(configure);
@@ -227,6 +230,38 @@ final class MenuStandaloneSuite {
             h.waitForScreen(TitleScreen.class, 200);
             h.waitTicks(2);
         });
+    }
+
+    private static boolean modHasConfigScreen(Screen screen, String modId) {
+        try {
+            Method method = screen.getClass().getMethod("getModHasConfigScreen", String.class);
+            Object result = method.invoke(screen, modId);
+            if (result instanceof Boolean value) return value;
+        } catch (ReflectiveOperationException ignored) { }
+        try {
+            Object map = ClientHarness.readField(screen, "modHasConfigScreen");
+            if (map instanceof Map<?, ?> entries) return Boolean.TRUE.equals(entries.get(modId));
+        } catch (RuntimeException ignored) { }
+        return false;
+    }
+
+    private static AbstractWidget findModMenuConfigureButton(Screen screen) {
+        if (screen == null) return null;
+        try {
+            Object field = ClientHarness.readField(screen, "configureButton");
+            if (field instanceof AbstractWidget widget) return widget;
+        } catch (RuntimeException ignored) { }
+        for (AbstractWidget widget : com.libriumteam.speedruns_mod.client.compat.ClientCompat.screenWidgets(screen)) {
+            String type = widget.getClass().getName();
+            if (type.equals("com.terraformersmc.modmenu.gui.ModsScreen$1")) return widget;
+            if (widget instanceof net.minecraft.client.gui.components.Button button
+                    && "Configure...".equals(button.getMessage().getString())) return widget;
+        }
+        return null;
+    }
+
+    private static boolean isWidgetVisible(AbstractWidget widget) {
+        return com.libriumteam.speedruns_mod.client.compat.WidgetCompat.isVisible(widget);
     }
 
     private static String modMenuButtonLabel() throws Exception {

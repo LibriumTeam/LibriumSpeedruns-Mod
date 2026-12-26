@@ -64,7 +64,9 @@ final class DedicatedServerProcess implements AutoCloseable {
         reader = new Thread(this::readOutput, "speedruns-standalone-server-reader");
         reader.setDaemon(true);
         reader.start();
-        LOGGER.info("Started official dedicated server pid={} jar={} directory={}", process.pid(), serverJar.getFileName(), serverDir);
+        LOGGER.info("Started official dedicated server pid={} java={} javaVersion={} jar={} directory={}",
+                process.pid(), java, System.getProperty("java.version"), serverJar.getFileName(), serverDir);
+        appendLog("[test-harness] dedicated server java executable=" + java + " java.version=" + System.getProperty("java.version"));
     }
 
     void awaitReady(long timeoutMillis) throws Exception {

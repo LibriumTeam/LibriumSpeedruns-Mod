@@ -2,16 +2,44 @@
 // Applied after fabric-native-common.gradle. Adds test-only Fabric mods, isolated run dirs,
 // fail-fast loopback prelaunch checks, an official matching dedicated server jar and artifact staging.
 
+// The standalone test mod lives in the accepted 1.21.1 port and is reused by every native
+// standalone port. A port may add an optional local overlay only for genuinely different steps.
+def sharedStandaloneRoot = file('../fabric-1.21.1/src')
+def standaloneJavaDirs = []
+def sharedStandaloneJava = new File(sharedStandaloneRoot, 'standalone/java')
+def localStandaloneJava = file('src/standalone/java')
+if (sharedStandaloneJava.isDirectory()) standaloneJavaDirs << sharedStandaloneJava
+if (localStandaloneJava.isDirectory()
+		&& (!sharedStandaloneJava.isDirectory() || localStandaloneJava.canonicalFile != sharedStandaloneJava.canonicalFile)) {
+	standaloneJavaDirs << localStandaloneJava
+}
+def standaloneResourceDirs = []
+def sharedStandaloneResources = new File(sharedStandaloneRoot, 'standalone/resources')
+def localStandaloneResources = file('src/standalone/resources')
+if (sharedStandaloneResources.isDirectory()) standaloneResourceDirs << sharedStandaloneResources
+if (localStandaloneResources.isDirectory()
+		&& (!sharedStandaloneResources.isDirectory() || localStandaloneResources.canonicalFile != sharedStandaloneResources.canonicalFile)) {
+	standaloneResourceDirs << localStandaloneResources
+}
+def menuResourceDirs = []
+def sharedMenuResources = new File(sharedStandaloneRoot, 'standalonemenu/resources')
+def localMenuResources = file('src/standalonemenu/resources')
+if (sharedMenuResources.isDirectory()) menuResourceDirs << sharedMenuResources
+if (localMenuResources.isDirectory()
+		&& (!sharedMenuResources.isDirectory() || localMenuResources.canonicalFile != sharedMenuResources.canonicalFile)) {
+	menuResourceDirs << localMenuResources
+}
+
 sourceSets {
 	standalone {
-		java.srcDirs = ['src/standalone/java']
-		resources.srcDirs = ['src/standalone/resources']
+		java.srcDirs = standaloneJavaDirs
+		resources.srcDirs = standaloneResourceDirs
 		compileClasspath += sourceSets.main.output + sourceSets.client.output + sourceSets.integrationTest.output.classesDirs
 		runtimeClasspath += sourceSets.main.output + sourceSets.client.output + sourceSets.integrationTest.output.classesDirs
 	}
 	standalonemenu {
 		java.srcDirs = []
-		resources.srcDirs = ['src/standalonemenu/resources']
+		resources.srcDirs = menuResourceDirs
 		// Only the shared test classes, never the first profile's fabric.mod.json resources.
 		compileClasspath += sourceSets.standalone.output.classesDirs + sourceSets.main.output + sourceSets.client.output + sourceSets.integrationTest.output.classesDirs
 		runtimeClasspath += sourceSets.standalone.output.classesDirs + sourceSets.main.output + sourceSets.client.output + sourceSets.integrationTest.output.classesDirs
@@ -30,10 +58,12 @@ dependencies {
 	// Mod Menu is runtime-only in the second isolated menu profile and never enters the release JAR.
 	modStandalonemenuCompileOnly("com.terraformersmc:modmenu:${project.modmenu_version}") { transitive = false }
 	modStandalonemenuRuntimeOnly("com.terraformersmc:modmenu:${project.modmenu_version}") { transitive = false }
-	// Minecraft 1.21.1 ships Netty 4.1 without netty-codec-http; the test-only realtime loopback
-	// fixture needs the standard Netty WebSocket/HTTP handlers in both integration and standalone tests.
-	integrationTestImplementation 'io.netty:netty-codec-http:4.1.97.Final'
-	standaloneImplementation 'io.netty:netty-codec-http:4.1.97.Final'
+	// Minecraft ships Netty without netty-codec-http; the test-only realtime loopback fixture needs the
+	// standard Netty WebSocket/HTTP handlers in integration and standalone tests. Keep this aligned with
+	// the game's Netty version (4.1.97.Final for 1.21.1, 4.1.82.Final for 1.20.1).
+	def nettyCodecHttpVersion = project.findProperty('netty_codec_http_version')?.toString() ?: '4.1.97.Final'
+	integrationTestImplementation "io.netty:netty-codec-http:${nettyCodecHttpVersion}"
+	standaloneImplementation "io.netty:netty-codec-http:${nettyCodecHttpVersion}"
 }
 
 tasks.named('compileStandaloneJava').configure { dependsOn tasks.named('compileIntegrationTestJava') }
@@ -326,6 +356,12 @@ def stageClientResults = tasks.register('stageClientResults') {
 		if (clientMetadata.exists()) {
 			copy { from clientMetadata; include '*.json'; into metadata }
 		}
+		def runtimeJsonFile = new File(metadata, "runtime-${requestedGameSuite}.json")
+		def javaVersion = System.getProperty('java.version')
+		if (runtimeJsonFile.isFile()) {
+			try { javaVersion = new groovy.json.JsonSlurper().parse(runtimeJsonFile).javaVersion ?: javaVersion }
+			catch (Exception ignored) { }
+		}
 		new File(metadata, 'session.json').text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
 			minecraftVersion: project.minecraft_version,
 			modVersion: project.version,
@@ -333,12 +369,12 @@ def stageClientResults = tasks.register('stageClientResults') {
 			fabricApiVersion: project.fabric_api_version,
 			modMenuVersion: project.modmenu_version,
 			suite: requestedGameSuite,
-			javaVersion: System.getProperty('java.version'),
+			javaVersion: javaVersion,
 			runDirectory: "build/run/${project.minecraft_version}/clientStandalone",
 			api: expectedApi,
 			serverAddress: serverAddress,
 			productionApiAllowed: false,
-			nativePort: 'fabric-1.21.1',
+			nativePort: "fabric-${project.minecraft_version}",
 			standaloneTestMod: true,
 			officialVanillaServer: true,
 			officialMojangMappings: true,
@@ -428,8 +464,10 @@ tasks.named('runClientStandaloneMenu', JavaExec).configure {
 		def logFile = menuFixtureLog.get().asFile
 		ready.delete()
 		logFile.parentFile.mkdirs()
-		def javaExe = new File(System.getProperty('java.home'), 'bin/java.exe')
+		def runtimeJava = project.findProperty('speedruns.runtimeJavaExecutable')?.toString()
+		def javaExe = runtimeJava ? new File(runtimeJava) : new File(System.getProperty('java.home'), 'bin/java.exe')
 		if (!javaExe.exists()) javaExe = new File(System.getProperty('java.home'), 'bin/java')
+		if (!javaExe.isFile()) throw new GradleException("Java executable for the seeded loopback fixture is missing: ${javaExe}")
 		def command = [javaExe.absolutePath, '--add-modules', 'jdk.httpserver',
 					   '-cp', sourceSets.integrationTest.runtimeClasspath.asPath,
 					   'com.libriumteam.speedruns_mod.integration.SeededLoopbackFixture',
@@ -442,6 +480,7 @@ tasks.named('runClientStandaloneMenu', JavaExec).configure {
 		try {
 			def fixture = builder.start()
 			seededFixtureProcess.set(fixture)
+			logger.lifecycle("Seeded loopback fixture pid={} java={} directory={}", fixture.pid(), javaExe.absolutePath, project.projectDir)
 			def deadline = System.currentTimeMillis() + 30_000L
 			while (!ready.exists() && System.currentTimeMillis() < deadline) {
 				if (!fixture.isAlive()) {
@@ -489,6 +528,12 @@ def stageMenuClientResults = tasks.register('stageMenuClientResults') {
 		if (clientMetadata.exists()) {
 			copy { from clientMetadata; include 'game-checks-menu.json', 'runtime-menu.json', 'restart-menu-observations.json'; into metadata }
 		}
+		def menuRuntimeJsonFile = new File(metadata, 'runtime-menu.json')
+		def menuJavaVersion = System.getProperty('java.version')
+		if (menuRuntimeJsonFile.isFile()) {
+			try { menuJavaVersion = new groovy.json.JsonSlurper().parse(menuRuntimeJsonFile).javaVersion ?: menuJavaVersion }
+			catch (Exception ignored) { }
+		}
 		new File(metadata, 'session-menu.json').text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
 			minecraftVersion: project.minecraft_version,
 			modVersion: project.version,
@@ -497,7 +542,7 @@ def stageMenuClientResults = tasks.register('stageMenuClientResults') {
 			modMenuVersion: project.modmenu_version,
 			suite: 'menu',
 			profile: "modmenu-${project.modmenu_version}",
-			javaVersion: System.getProperty('java.version'),
+			javaVersion: menuJavaVersion,
 			runDirectory: "build/run/${project.minecraft_version}/clientStandaloneMenu",
 			api: expectedApi,
 			productionApiAllowed: false,

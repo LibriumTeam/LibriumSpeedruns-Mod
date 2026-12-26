@@ -8,7 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Client entrypoint of the test-only standalone mod. It drives the real Minecraft 1.21.1 client
+ * Client entrypoint of the test-only standalone mod. It drives the real Minecraft client
  * through the shared scenarios, writes JUnit/JSON evidence and stops the process with the result.
  */
 public final class StandaloneClientTests implements ClientModInitializer {
@@ -19,8 +19,9 @@ public final class StandaloneClientTests implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         String suite = System.getProperty("speedruns.test.suite", "smoke");
-        LOGGER.info("Standalone 1.21.1 test mod initializing; suite={} gameDir={} configDir={}",
-                suite, FabricPaths.gameDir(), FabricPaths.configDir());
+        LOGGER.info("Standalone test mod initializing; suite={} javaVersion={} javaMajor={} javaHome={} gameDir={} configDir={}",
+                suite, System.getProperty("java.version"), Runtime.version().feature(), System.getProperty("java.home"),
+                FabricPaths.gameDir(), FabricPaths.configDir());
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (harness == null) harness = new ClientHarness(client);
             harness.tick();

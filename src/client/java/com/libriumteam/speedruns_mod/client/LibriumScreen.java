@@ -74,8 +74,8 @@ public class LibriumScreen extends CompatScreen {
             }
         }
         s.connecting=true;
-        ServerData data=new ServerData("Librium Speedruns",run.address(),ServerData.Type.OTHER);
-        ConnectScreen.startConnecting(parent,mc,expected,data,false,null);
+        ServerData data=ClientCompat.createServerData("Librium Speedruns",run.address());
+        ClientCompat.startConnecting(parent,mc,expected,data);
     }
     @Override protected void renderScreen(UiGraphics g,int mx,int my,float delta){
         g.centeredText(font,title,width/2,Math.max(8,buttonY-42),0xffffffff);

@@ -101,7 +101,7 @@ public final class LocalLibriumBackend implements AutoCloseable {
     private void start(int requestedPort) {
         try {
             server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), requestedPort), 0);
-            executor = Executors.newVirtualThreadPerTaskExecutor();
+            executor = Executors.newCachedThreadPool();
             server.setExecutor(executor);
             server.createContext("/", this::handle);
             server.start(); port = server.getAddress().getPort();

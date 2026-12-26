@@ -63,7 +63,7 @@ public class RunScreen extends CompatScreen {
         String nextServerKey=run.runId()+"|"+run.address()+"|"+run.targetId();
         if(!nextServerKey.equals(serverKey)){clearServer();serverKey=nextServerKey;}
         if(server==null&&!s.busy&&run.hasRun()){
-            ServerData data=new ServerData(run.projectName(),run.address(),ServerData.Type.OTHER);data.setState(ServerData.State.PINGING);server=data;pingStarted=System.currentTimeMillis();
+            ServerData data=ClientCompat.createServerData(run.projectName(),run.address());ClientCompat.setServerState(data,ClientCompat.ServerPingState.PINGING);server=data;pingStarted=System.currentTimeMillis();
             icon=FaviconTexture.forServer(minecraft.getTextureManager(),run.address());
             CompletableFuture.runAsync(()->{
                 Thread thread=Thread.currentThread();
@@ -72,12 +72,13 @@ public class RunScreen extends CompatScreen {
                     // Mojang discovers its address checker with ServiceLoader; the common
                     // pool otherwise uses a different loader from Fabric's game classes.
                     thread.setContextClassLoader(net.minecraft.client.multiplayer.resolver.ServerNameResolver.class.getClassLoader());
-                    if(!removed)ClientCompat.pingServer(pinger,data,()->{},()->minecraft.execute(()->data.setState(data.protocol==net.minecraft.SharedConstants.getProtocolVersion()?ServerData.State.SUCCESSFUL:ServerData.State.INCOMPATIBLE)));
-                }catch(Exception | LinkageError e){data.setState(ServerData.State.UNREACHABLE);}
+                    if(!removed)ClientCompat.pingServer(pinger,data,()->{},()->minecraft.execute(()->ClientCompat.setServerState(data,data.protocol==net.minecraft.SharedConstants.getProtocolVersion()?ClientCompat.ServerPingState.SUCCESSFUL:ClientCompat.ServerPingState.INCOMPATIBLE)));
+                }catch(Exception | LinkageError e){ClientCompat.setServerState(data,ClientCompat.ServerPingState.UNREACHABLE);}
                 finally{thread.setContextClassLoader(previous);}
             });
         }
-        if(server!=null&&server.state()==ServerData.State.PINGING&&System.currentTimeMillis()-pingStarted>15000)server.setState(ServerData.State.UNREACHABLE);
+        if(server!=null)ClientCompat.pollServerPing(server);
+        if(server!=null&&ClientCompat.serverState(server)==ClientCompat.ServerPingState.PINGING&&System.currentTimeMillis()-pingStarted>15000)ClientCompat.setServerState(server,ClientCompat.ServerPingState.UNREACHABLE);
         if(server!=null&&icon!=null&&!java.util.Arrays.equals(lastIcon,server.getIconBytes())){
             byte[] bytes=server.getIconBytes();lastIcon=bytes;try {if(bytes==null)icon.clear();else icon.upload(NativeImage.read(bytes));}catch(Exception e){icon.clear();}
         }
@@ -103,20 +104,20 @@ public class RunScreen extends CompatScreen {
         GuiCompat.drawTexture(g,image,left+4,top+25,32,32);
         // Match the vanilla server-list entry: name, formatted MOTD, online and ping.
         int statusWidth=server!=null&&server.status!=null?font.width(server.status):0;
-        if(server!=null&&server.state()==ServerData.State.INCOMPATIBLE&&server.version!=null)statusWidth=font.width(server.version);
+        if(server!=null&&ClientCompat.serverState(server)==ClientCompat.ServerPingState.INCOMPATIBLE&&server.version!=null)statusWidth=font.width(server.version);
         String serverName=font.plainSubstrByWidth(run.projectName(),Math.max(25,160-statusWidth));
         g.text(font,serverName,left+40,top+22,0xffffffff);
         String signal="pinging_1";
         if(server!=null){
-            if(server.state()==ServerData.State.UNREACHABLE) signal="unreachable";
-            else if(server.state()==ServerData.State.INCOMPATIBLE) signal="incompatible";
+            if(ClientCompat.serverState(server)==ClientCompat.ServerPingState.UNREACHABLE) signal="unreachable";
+            else if(ClientCompat.serverState(server)==ClientCompat.ServerPingState.INCOMPATIBLE) signal="incompatible";
             else if(server.players!=null){
                 long ping=server.ping;
                 signal=ping<0?"pinging_1":ping<150?"ping_5":ping<300?"ping_4":ping<600?"ping_3":ping<1000?"ping_2":"ping_1";
             }
-            Component status=server.state()==ServerData.State.INCOMPATIBLE&&server.version!=null?server.version:server.status;
+            Component status=ClientCompat.serverState(server)==ClientCompat.ServerPingState.INCOMPATIBLE&&server.version!=null?server.version:server.status;
             if(status!=null){
-                int color=server.state()==ServerData.State.INCOMPATIBLE?0xffff5555:0xffaaaaaa;
+                int color=ClientCompat.serverState(server)==ClientCompat.ServerPingState.INCOMPATIBLE?0xffff5555:0xffaaaaaa;
                 g.text(font,status,right-16-font.width(status),top+22,color);
             }
             if(server.motd!=null){
@@ -129,7 +130,7 @@ public class RunScreen extends CompatScreen {
         if(server!=null&&server.playerList!=null&&!server.playerList.isEmpty()&&mx>=right-18-statusWidth&&mx<right-12&&my>=top+22&&my<top+32){
             g.setComponentTooltipForNextFrame(font,server.playerList,mx,my);
         }else if(mx>=right-12&&mx<right-2&&my>=top+22&&my<top+32&&server!=null){
-            String tooltip=server.state()==ServerData.State.INCOMPATIBLE?"Версия сервера отличается":server.ping>=0?server.ping+" ms":"Нет ответа";
+            String tooltip=ClientCompat.serverState(server)==ClientCompat.ServerPingState.INCOMPATIBLE?"Версия сервера отличается":server.ping>=0?server.ping+" ms":"Нет ответа";
             g.setTooltipForNextFrame(font,Component.literal(tooltip),mx,my);
         }
         g.centeredText(font,"Цель: получить предмет",width/2,top+78,0xffdddddd);

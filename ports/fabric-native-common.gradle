@@ -144,6 +144,15 @@ processResources {
 	}
 }
 
+tasks.withType(ProcessResources).configureEach {
+	// Keep mixin compatibilityLevel aligned with the targeted Java release (JAVA_17 for 1.20.1).
+	def mixinLevel = "JAVA_${project.java_version}"
+	inputs.property "mixinCompatibilityLevel", mixinLevel
+	filesMatching("*.mixins.json") {
+		filter { line -> line.replaceFirst(/"compatibilityLevel":\s*"JAVA_\d+"/, "\"compatibilityLevel\": \"${mixinLevel}\"") }
+	}
+}
+
 jacocoTestReport {
 	dependsOn test, integrationTest
 	executionData files("${buildDir}/jacoco/test.exec", "${buildDir}/jacoco/integrationTest.exec")

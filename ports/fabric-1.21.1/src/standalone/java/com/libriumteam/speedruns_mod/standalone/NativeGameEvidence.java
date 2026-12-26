@@ -8,7 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/** Records objective checks from the real 1.21.1 client as JUnit XML plus a bounded JSON artifact. */
+/** Records objective checks from the real client as JUnit XML plus a bounded JSON artifact. */
 final class NativeGameEvidence {
     record Case(String id, String name, String status, long durationMillis, String failure) {}
     private final String suite;

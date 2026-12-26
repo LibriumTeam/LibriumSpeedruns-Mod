@@ -8,9 +8,11 @@ import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.ServerStatusPinger;
+import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.client.sounds.SoundManager;
@@ -25,6 +27,8 @@ import com.mojang.blaze3d.platform.InputConstants;
 
 /** Thin Minecraft 1.21.11 client API shims; no game logic lives here. */
 public final class ClientCompat {
+    public enum ServerPingState { PINGING, SUCCESSFUL, INCOMPATIBLE, UNREACHABLE }
+
     private ClientCompat() { }
 
     public static void openUri(URI uri) throws Exception { net.minecraft.util.Util.getPlatform().openUri(uri); }
@@ -43,6 +47,33 @@ public final class ClientCompat {
     public static void setSubtitle(Minecraft client, Component text) { client.gui.setSubtitle(text); }
     public static void setTitle(Minecraft client, Component text) { client.gui.setTitle(text); }
     public static void sendSystemMessage(Minecraft client, Component text) { client.player.displayClientMessage(text, false); }
+
+    public static ServerData createServerData(String name, String address) {
+        return new ServerData(name, address, ServerData.Type.OTHER);
+    }
+
+    public static void startConnecting(Screen parent, Minecraft client, ServerAddress address, ServerData data) {
+        ConnectScreen.startConnecting(parent, client, address, data, false, null);
+    }
+
+    public static ServerPingState serverState(ServerData data) {
+        ServerData.State state = data.state();
+        if (state == ServerData.State.SUCCESSFUL) return ServerPingState.SUCCESSFUL;
+        if (state == ServerData.State.INCOMPATIBLE) return ServerPingState.INCOMPATIBLE;
+        if (state == ServerData.State.UNREACHABLE) return ServerPingState.UNREACHABLE;
+        return ServerPingState.PINGING;
+    }
+
+    public static void setServerState(ServerData data, ServerPingState state) {
+        switch (state) {
+            case PINGING -> data.setState(ServerData.State.PINGING);
+            case SUCCESSFUL -> data.setState(ServerData.State.SUCCESSFUL);
+            case INCOMPATIBLE -> data.setState(ServerData.State.INCOMPATIBLE);
+            case UNREACHABLE -> data.setState(ServerData.State.UNREACHABLE);
+        }
+    }
+
+    public static void pollServerPing(ServerData data) { }
 
     public static Object createSkinLookup(Minecraft client) {
         return client.getSkinManager().createLookup(client.getGameProfile(), true);

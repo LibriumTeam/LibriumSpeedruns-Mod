@@ -1,0 +1,27 @@
+plugins {
+	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+	id 'maven-publish'
+	id 'jacoco'
+}
+
+apply from: file('../fabric-native-common.gradle')
+apply from: file('../fabric-native-standalone.gradle')
+
+// Loom 1.17 itself runs on the CI Java 21 daemon, while the game client, native UI suite,
+// dedicated server and test fixtures run explicitly on Java 17 (the Minecraft 1.20.1 runtime).
+def java17Launcher = javaToolchains.launcherFor {
+	languageVersion = JavaLanguageVersion.of(17)
+}
+ext['speedruns.runtimeJavaExecutable'] = java17Launcher.get().executablePath.asFile.absolutePath
+
+tasks.withType(Test).configureEach {
+	javaLauncher.set(java17Launcher)
+}
+tasks.withType(JavaExec).configureEach {
+	javaLauncher.set(java17Launcher)
+}
+tasks.matching { it.name == 'runClientStandalone' || it.name == 'runClientStandaloneMenu' }.configureEach {
+	doFirst {
+		logger.lifecycle("Native ${project.minecraft_version} client runtime Java executable: ${java17Launcher.get().executablePath.asFile.absolutePath} (Java ${java17Launcher.get().metadata.languageVersion})")
+	}
+}
