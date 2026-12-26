@@ -362,13 +362,18 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
                 context.waitFor(client -> service.elapsedNowMilliseconds() > resumedAt, 100);
                 require("running".equals(api.currentRun().status), "backend did not resume run");
             });
+            // Real-world E2E group 3V (E2E-07..15) before the final flow finish on the same dedicated server and loopback API.
+            RealWorldE2E.runBeforeFinalFlow(context, evidence, api, runningServer, service);
+            final java.util.concurrent.atomic.AtomicReference<String> finalFlowRunId = new java.util.concurrent.atomic.AtomicReference<>(issued.id);
             evidence.check("FLOW-10", "Receiving target through game state emits one finish and completes", () -> {
+                LocalLibriumBackend.Run finalRun = RealWorldE2E.prepareFinalFlowRun(context, api, runningServer, service);
+                finalFlowRunId.set(finalRun.id);
                 runningServer.runCommand("give @a minecraft:diamond 1");
                 context.waitFor(client -> itemCount(client, "minecraft:diamond") > 0, 200);
                 context.waitFor(client -> "finished".equals(api.currentRun().status) && !service.running(), 600);
                 context.waitTicks(2);
                 context.takeScreenshot("07-challenge-completed");
-                assertEqualsCount(1, eventCalls(api, issued.id, "finish").size(), "finish event count");
+                assertEqualsCount(1, eventCalls(api, finalFlowRunId.get(), "finish").size(), "finish event count");
                 require(!service.running(), "client still considers completed run active");
                 require(service.runId().isEmpty(), "completed assignment should be cleared after terminal finish");
             });
@@ -379,7 +384,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
                 context.waitTicks(30);
                 Thread.sleep(150);
                 context.waitTicks(10);
-                assertEqualsCount(1, eventCalls(api, issued.id, "finish").size(), "finish events after waiting");
+                assertEqualsCount(1, eventCalls(api, finalFlowRunId.get(), "finish").size(), "finish events after waiting");
                 assertEqualsCount(revision, api.currentRun().revision, "run revision after notification");
                 require(!service.running(), "completed run still marked running");
                 context.takeScreenshot("08-challenge-completed-stable");
@@ -665,18 +670,18 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
         @Override public String toString() { return "lightNeutral=" + lightNeutral + " teal=" + teal + " red=" + red; }
     }
 
-    private static List<LocalLibriumBackend.RecordedRequest> eventCalls(LocalLibriumBackend api, String runId, String type) {
+    static List<LocalLibriumBackend.RecordedRequest> eventCalls(LocalLibriumBackend api, String runId, String type) {
         return api.requests("/mod/runs/" + runId + "/events").stream().filter(r -> r.status() == 200).filter(r -> com.google.gson.JsonParser.parseString(r.body()).getAsJsonObject().get("type").getAsString().equals(type)).toList();
     }
-    private static void assertEqualsCount(long expected, long actual, String label) { require(expected == actual, label + ": expected " + expected + " but was " + actual); }
-    private static int itemCount(Minecraft client, String id) {
+    static void assertEqualsCount(long expected, long actual, String label) { require(expected == actual, label + ": expected " + expected + " but was " + actual); }
+    static int itemCount(Minecraft client, String id) {
         int count = 0;
         for (var stack : client.player.getInventory().getNonEquipmentItems()) {
             if (!stack.isEmpty() && net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals(id)) count += stack.getCount();
         }
         return count;
     }
-    private static String hudTitle(Minecraft client) {
+    static String hudTitle(Minecraft client) {
         try {
             var field = net.minecraft.client.gui.Hud.class.getDeclaredField("title");
             field.setAccessible(true);
@@ -684,13 +689,13 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
             return value instanceof net.minecraft.network.chat.Component component ? component.getString() : "";
         } catch (ReflectiveOperationException error) { throw new RuntimeException(error); }
     }
-    private static ButtonInfo availableButton(ClientGameTestContext context, String label) {
+    static ButtonInfo availableButton(ClientGameTestContext context, String label) {
         context.waitFor(client -> { ButtonInfo button = findButton(client.gui.screen(), label, client); return button != null && button.active; }, 400);
         return context.computeOnClient(client -> findButton(client.gui.screen(), label, client));
     }
-    private static void clickLabel(ClientGameTestContext context, String label) { click(context, availableButton(context, label)); }
+    static void clickLabel(ClientGameTestContext context, String label) { click(context, availableButton(context, label)); }
 
-    private static void clickLocalizedButton(ClientGameTestContext context, String translationKey) {
+    static void clickLocalizedButton(ClientGameTestContext context, String translationKey) {
         context.waitFor(client -> {
             if (client.gui.screen() == null) return false;
             ButtonInfo button = findButton(client.gui.screen(), Component.translatable(translationKey).getString(), client);
@@ -1099,7 +1104,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
         });
     }
 
-    private static void click(ClientGameTestContext context, ButtonInfo button) {
+    static void click(ClientGameTestContext context, ButtonInfo button) {
         double targetX = (button.x + button.width / 2.0) * button.scaleX;
         double targetY = (button.y + button.height / 2.0) * button.scaleY;
         double[] cursor = context.computeOnClient(client -> new double[] {client.mouseHandler.xpos(), client.mouseHandler.ypos()});
@@ -1108,7 +1113,7 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
         context.getInput().pressMouse(InputConstants.MOUSE_BUTTON_LEFT);
     }
 
-    private static ButtonInfo findButton(Screen screen, String label, Minecraft client) {
+    static ButtonInfo findButton(Screen screen, String label, Minecraft client) {
         if (screen == null) return null;
         for (AbstractWidget widget : Screens.getWidgets(screen)) {
             if (widget instanceof Button button && button.getMessage().getString().equals(label)) {
@@ -1120,12 +1125,12 @@ public final class SpeedrunsClientGameTest implements FabricClientGameTest {
         return null;
     }
 
-    private static List<String> labels(Screen screen) {
+    static List<String> labels(Screen screen) {
         List<String> result = new ArrayList<>();
         if (screen != null) for (AbstractWidget widget : Screens.getWidgets(screen)) result.add(widget.getMessage().getString());
         return result;
     }
 
-    private static void require(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
-    private record ButtonInfo(int x, int y, int width, int height, boolean visible, boolean active, double scaleX, double scaleY) {}
+    static void require(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
+    record ButtonInfo(int x, int y, int width, int height, boolean visible, boolean active, double scaleX, double scaleY) {}
 }

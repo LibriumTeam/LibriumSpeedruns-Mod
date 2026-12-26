@@ -57,7 +57,27 @@ public class LibriumScreen extends Screen {
         if (!run.locallyActive() && !s.connecting && !run.startPending()) s.fetch();
         Minecraft.getInstance().gui.setScreen(new RunScreen(parent));
     }
-    public static void connect(Screen parent){LibriumService s=LibriumService.INSTANCE;RunStateOwner.Snapshot run=s.runSnapshot();if(!run.hasRun()||run.address().isEmpty()){s.message="Сначала загрузите задание";return;}s.startFailed=false;s.connecting=true;Minecraft mc=Minecraft.getInstance();ServerData data=new ServerData("Librium Speedruns",run.address(),ServerData.Type.OTHER);ConnectScreen.startConnecting(parent,mc,ServerAddress.parseString(run.address()),data,false,null);}
+    public static void connect(Screen parent){
+        LibriumService s=LibriumService.INSTANCE;
+        RunStateOwner.Snapshot run=s.runSnapshot();
+        if(!run.hasRun()||run.address().isEmpty()){s.message="Сначала загрузите задание";return;}
+        s.startFailed=false;
+        Minecraft mc=Minecraft.getInstance();
+        ServerAddress expected=ServerAddress.parseString(run.address());
+        ServerData current=mc.getCurrentServer();
+        if(mc.player!=null&&mc.level!=null&&current!=null){
+            ServerAddress joined=ServerAddress.parseString(current.ip);
+            if(expected.getHost().equalsIgnoreCase(joined.getHost())&&expected.getPort()==joined.getPort()){
+                s.connecting=!s.running();
+                mc.gui.setScreen(null);
+                return;
+            }
+            mc.level.disconnect(Component.literal("Librium Speedruns"));
+        }
+        s.connecting=true;
+        ServerData data=new ServerData("Librium Speedruns",run.address(),ServerData.Type.OTHER);
+        ConnectScreen.startConnecting(parent,mc,expected,data,false,null);
+    }
     @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float delta){
         super.extractRenderState(g,mx,my,delta);
         g.centeredText(font,title,width/2,Math.max(8,buttonY-42),0xffffffff);

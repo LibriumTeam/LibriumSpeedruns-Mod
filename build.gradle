@@ -185,7 +185,7 @@ def stageClientResults = tasks.register('stageClientResults') {
 		}
 		def metadata = new File(ci, 'logs/metadata'); metadata.mkdirs()
 		def clientMetadata = layout.buildDirectory.dir('ci/client-metadata').get().asFile
-		["game-checks-${requestedGameSuite}.json", 'realtime-log-full.json'].each { fileName ->
+		["game-checks-${requestedGameSuite}.json", "game-world-observations-${requestedGameSuite}.json", 'realtime-log-full.json'].each { fileName ->
 			def sourceFile = new File(clientMetadata, fileName)
 			if (sourceFile.exists()) copy { from sourceFile; into metadata }
 		}

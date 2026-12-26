@@ -102,11 +102,31 @@
 | `E2E-06` | Реальное подключение к временному dedicated server `127.0.0.1:25576`; API отвергает `start` с `409`: таймер стоит на нуле, HUD показывает ошибку запуска; после выхода и штатного повторного входа через `JoinMultiplayerScreen → Librium Speedruns` старт принят, таймер идёт. | `0019_e2e-06-start-rejected.png`, `0020_e2e-06-retry-ready.png`, `0021_e2e-06-retry-started.png` |
 | `E2E-17` | Реальный клик «Отвязать аккаунт» в `AccountScreen`: ровно один аутентифицированный `POST /mod/auth/logout`, локальные `refreshToken`/`tokenApi` очищены без вывода значений, меню показывает «Аккаунт не привязан», «Привязать аккаунт» и «Вы вышли». | `0022_e2e-17-account-before-logout.png`, `0023_e2e-17-account-unlinked.png` |
 
-JUnit и метаданные Full-прогона: [TEST-client-full.xml](../speedruns-release-artifacts/03-menu-e2e/librium-speedruns/20261226T015946214Z-e642dc/26.3/junit/clientFullTest/TEST-client-full.xml), [game-checks-full.json](../speedruns-release-artifacts/03-menu-e2e/librium-speedruns/20261226T015946214Z-e642dc/26.3/logs/client/metadata/game-checks-full.json), [realtime-log-full.json](../speedruns-release-artifacts/03-menu-e2e/librium-speedruns/20261226T015946214Z-e642dc/26.3/logs/client/metadata/realtime-log-full.json), [latest.log](../speedruns-release-artifacts/03-menu-e2e/librium-speedruns/20261226T015946214Z-e642dc/26.3/logs/client/latest.log). Полный прогон: 200/200 тестов, Standard: 185/185.
+JUnit и метаданные Full-прогона: [TEST-client-full.xml](../speedruns-release-artifacts/03-menu-e2e/librium-speedruns/20261226T015946214Z-e642dc/26.3/junit/clientFullTest/TEST-client-full.xml), [game-checks-full.json](../speedruns-release-artifacts/03-menu-e2e/librium-speedruns/20261226T015946214Z-e642dc/26.3/logs/client/metadata/game-checks-full.json), [realtime-log-full.json](../speedruns-release-artifacts/03-menu-e2e/librium-speedruns/20261226T015946214Z-e642dc/26.3/logs/client/metadata/realtime-log-full.json), [latest.log](../speedruns-release-artifacts/03-menu-e2e/librium-speedruns/20261226T015946214Z-e642dc/26.3/logs/client/latest.log). На момент группы 3Б полный прогон: 200/200 тестов, Standard: 185/185; после добавления группы 3В — Standard 194/194, Full 209/209.
+
+### Игровая E2E группа 3В — E2E-07…15
+
+Группа выполняется в том же реальном клиенте 26.3, на том же временном dedicated server `127.0.0.1:25575` и loopback API из `LocalLibriumBackend`, до финального finish существующего FLOW. Отдельные серверы не запускались; для E2E-13/14 тот же HTTP-фикстур управляемо останавливался и перезапускался на прежнем loopback-порту. Каждый ID — отдельный testcase в `TEST-client-smoke.xml` / `TEST-client-full.xml` и в `game-checks-<suite>.json`; безопасные наблюдения без токенов пишутся в `logs/client/metadata/game-world-observations-<suite>.json`.
+
+Первичные отчёты: [Standard summary](../speedruns-release-artifacts/03-game-e2e/librium-speedruns/20261226T022008686Z-068e1e/summary.md), [Full summary](../speedruns-release-artifacts/03-game-e2e/librium-speedruns/20261226T022206435Z-ab250e/summary.md). JUnit, метаданные и логи Full: [TEST-client-full.xml](../speedruns-release-artifacts/03-game-e2e/librium-speedruns/20261226T022206435Z-ab250e/26.3/junit/clientFullTest/TEST-client-full.xml), [game-world-observations-full.json](../speedruns-release-artifacts/03-game-e2e/librium-speedruns/20261226T022206435Z-ab250e/26.3/logs/client/metadata/game-world-observations-full.json), [latest.log](../speedruns-release-artifacts/03-game-e2e/librium-speedruns/20261226T022206435Z-ab250e/26.3/logs/client/latest.log).
+
+| ID | Сценарий и проверяемое состояние | Ключевые PNG (Full) |
+|---|---|---|
+| `E2E-07` | Реальная серверная смерть виртуального `Player0` (`kill @a`): настоящий `DeathScreen`, ровно один `POST /reset` с `reason=death`, новый `runId`, статус `issued`, клиентское и серверное время 0; кнопка возрождения активна. | `0011_e2e-07-death-screen.png` |
+| `E2E-08` | Реальный клик «Возродиться и начать заново»: игрок возрождён и жив, подтверждён ровно один `start` на новом `runId`, таймер снова идёт; повторного reset нет. | `0012_e2e-08-respawn-restarted.png` |
+| `E2E-09` | `J` открывает `RunScreen`, «Сбросить» открывает подтверждение; ответ reset потерян после commit (`dropNext("/reset", true)`), повтор использует тот же UUID `requestId`, запросы `0 → 200`, новый `runId` и 0 времени; затем подтверждённый старт новой попытки. | `0013_e2e-09-cancel-confirm.png`, `0014_e2e-09-cancelled-issued.png` |
+| `E2E-10` | Штатный `disconnectFromWorld` уводит в `JoinMultiplayerScreen`: ровно одно событие `disconnect` и одна подтверждённая пауза, `runId` сохранён, клиентский и серверный таймер заморожены на 1974 мс вне мира. | `0015_e2e-10-disconnected-paused.png` |
+| `E2E-11` | Возврат через штатную кнопку `Librium Speedruns` → `RunScreen` с карточкой паузы; «Продолжить и подключиться» продолжает тот же `runId`, сервер учитывает 2570 мс паузы, к таймеру после возврата добавлено только 38 мс, затем время снова растёт. | `0016_e2e-11-reconnect-paused-card.png`, `0017_e2e-11-resumed-same-run.png` |
+| `E2E-12` | Серверная ванильная команда `execute in minecraft:the_nether run tp @a 1 111 1` (безопасная площадка): настоящий клиент видит смену измерения `overworld → the_nether`; без disconnect, pause, reset, start или finish, таймер продолжает идти. | `0018_e2e-12-dimension-change.png` |
+| `E2E-13` | Управляемая остановка HTTP API в середине забега: автоматический production heartbeat клиента падает по соединению, выставляется `deliveryUncertain`, сообщение «Нет связи с сервером Librium», забег остаётся активным и таймер идёт; пока API остановлен, до backend не дошло ни одного запроса. | `0019_e2e-13-api-heartbeat-error.png` |
+| `E2E-14` | Тот же API перезапущен; production GET `Обновить задание` в `RunScreen` возвращает 200, снимает `deliveryUncertain`, сохраняет тот же `runId` и revision, синхронизирует таймер (22673 против 22674 мс) без повторных start/reset/finish. | `0020_e2e-14-rest-recovered.png` |
+| `E2E-15` | Потерян ответ finish после commit (`dropNext("/events", true)`), цель получена реальным инвентарём (`give diamond`): два POST finish с одним и тем же `eventId` и телом (`0 → 200`), revision backend увеличилась ровно на 1 (10 → 11), один принятый finish и одно уведомление в чате/титре. | `0021_e2e-15-finish-retried-same-event-id.png` |
+
+При первом прогоне E2E-09 воспроизведён реальный продуктовый дефект: при отмене попытки в мире кнопка «Начать и подключиться» вызывала `ConnectScreen.startConnecting` без закрытия текущего соединения; на сервере с `max-players=1` новая сессия получала `The server is full!`, а старая висела до таймаута. Red JUnit/лог сохранены отдельно: [TEST-client-smoke.xml](../speedruns-release-artifacts/03-game-e2e/red-e2e-09-server-full/TEST-client-smoke.xml), [latest.log](../speedruns-release-artifacts/03-game-e2e/red-e2e-09-server-full/latest.log), [game-world-observations-smoke.json](../speedruns-release-artifacts/03-game-e2e/red-e2e-09-server-full/game-world-observations-smoke.json). Минимальный фикс в `LibriumScreen.connect`: если клиент уже на назначенном сервере, новая попытка стартует без переподключения; при смене сервера прежнее соединение закрывается через `level.disconnect`. После фикса E2E-09 и все E2E-07…15 зелёные в Standard и Full.
 
 ### Визуальный baseline Full
 
-`clientFullTest` в том же процессе снимает `full-854x480-main-menu.png`. Standard сохраняет восемь базовых PNG (главное меню, раздел Librium, экран кода, привязанный аккаунт, карточка задания, HUD, уведомление завершения, стабильное состояние после него) и PNG группы UI E2E 3Б. Версия и suite видны в структуре отчёта, Java/API — в `logs/client/metadata/session.json`, результаты каждой проверки — в `game-checks-<suite>.json`.
+`clientFullTest` в том же процессе снимает `full-854x480-main-menu.png`. Standard сохраняет восемь базовых PNG (главное меню, раздел Librium, экран кода, привязанный аккаунт, карточка задания, HUD, уведомление завершения, стабильное состояние после него), PNG группы UI E2E 3Б и отдельные PNG группы 3В: смерть, возрождение, отмена, пауза/возврат, измерение, ошибка API, восстановление и потерянный ответ finish. Версия и suite видны в структуре отчёта, Java/API — в `logs/client/metadata/session.json`, результаты каждой проверки — в `game-checks-<suite>.json`.
 
 ## Покрытие JaCoCo
 
@@ -134,6 +154,7 @@ JUnit и метаданные Full-прогона: [TEST-client-full.xml](../spe
 - `finish` при неопределённом сетевом исходе мог при повторном тике получить новый UUID. `IdempotentEventLedger` сохраняет `eventId`/reset `requestId` до подтверждённого ответа; немедленный транспортный повтор использует тот же ID. Стабильный ID и повтор после потерянного ответа проверены на реальном HTTP-соединении.
 - Realtime-парсер был терпимее backend: принимал лишние поля, нестрогие UUID/время и превышение байтового лимита. `RealtimeProtocol` проверяет точный конверт, UTF-8 размер 8 KiB, UUID, timestamp, integer version и допустимые client hello/ACK.
 - В 26.3 кнопки мыши нумеруются с 1, а не с 0; это выявлено и учтено в реальном GameTest.
+- `LibriumScreen.connect` при нажатии «Начать и подключиться» из мира не закрывал текущее соединение перед `ConnectScreen.startConnecting`. После отмены попытки на сервере с `max-players=1` это давало `The server is full!`. Теперь на назначенном сервере новая попытка стартует без переподключения, а при смене сервера прежнее соединение закрывается.
 
 ## Что не автоматизировано или не доказано
 
@@ -142,17 +163,17 @@ JUnit и метаданные Full-прогона: [TEST-client-full.xml](../spe
 | Сценарий ТЗ | Фактический статус |
 |---|---|
 | E2E-01…06, 17 | Автоматизированы в UI E2E группе 3Б выше; `E2E-02` — алиас `FLOW-LATE-POLL`. |
-| E2E-07/08 смерть, возрождение, повторный старт | Таймер/state machine покрыты; DeathScreen и respawn в клиенте не автоматизированы. |
-| E2E-09 ручная отмена | Reset backend и state machine покрыты; подтверждение cancel в GameTest не нажималось. |
-| E2E-10/11 выход, reconnect, продолжение | `ConnectionTransitionPolicy` и RUN-10/11/18 покрыты; разрыв реального клиента и возврат на сервер не автоматизированы. |
-| E2E-12 переход измерения | CON-01…09 покрыты; реальный портал/transfer не автоматизирован. |
-| E2E-13/14 потеря и восстановление API в забеге | HTTP-сбои/восстановление покрыты интеграционно; отказ API в середине реального забега не автоматизирован. |
-| E2E-15 потерян ответ finish | Реальный потерянный HTTP-ответ с повтором того же ID покрыт интеграционно; обрыв именно в Minecraft-клиенте при finish не автоматизирован. |
+| E2E-07/08 смерть, возрождение, повторный старт | Автоматизированы в группе 3В: реальный `kill`, `DeathScreen`, один reset, новый `runId`/0, клик возрождения и подтверждённый старт. |
+| E2E-09 ручная отмена | Автоматизирована в группе 3В: подтверждение в `RunScreen`, потерянный ответ reset и стабильный `requestId`, новый `runId`/0, подтверждённый повторный старт. |
+| E2E-10/11 выход, reconnect, продолжение | Автоматизированы в группе 3В: штатный выход, одна подтверждённая пауза, заморозка времени, возврат через `RunScreen`, тот же `runId` без времени вне мира. |
+| E2E-12 переход измерения | Автоматизирован в группе 3В ванильной серверной командой `execute in ... tp`: клиент видит смену dimension без disconnect/reset. Реальный портал как отдельный вариант не проверялся. |
+| E2E-13/14 потеря и восстановление API в забеге | Автоматизированы в группе 3В: остановка/возврат loopback API, реальный production heartbeat с ошибкой, затем production GET и синхронизация без повторов. |
+| E2E-15 потерян ответ finish | Автоматизирован в группе 3В: `dropNext` после commit, реальный инвентарь, повтор того же `eventId`, один backend finish и одно уведомление. |
 | E2E-16 сохранённая авторизация после перезапуска | State machine и хранилище покрыты; повторный запуск клиента с тем же refresh token не автоматизирован. |
 | E2E-18/19 Mod Menu и без него | Smoke выполнен без установленного Mod Menu. Наличие/отсутствие и экран настроек Mod Menu не проверялись в двух конфигурациях. |
 | WebSocket в реальном клиенте | Full проверяет настоящий клиентский транспорт через тестовый loopback Netty WebSocket и REST-фикстур: WS-01…15 покрывают handshake, `client.hello`, REST sync, ACK, dedupe, reconnect, supersede 4000, revoke 4002/событие и новую привязку. Production `wss`/TLS, реальный backend и ветка `connection.revoked` с `reason=access_expired` (refresh + reconnect) в этом контуре не проверялись. |
 | Визуальные Full-проверки | Сохранён только baseline 854×480. 1280×720, 1920×1080, несколько GUI Scale, русский/английский, длинные строки и resize после открытия экранов автоматически не проверялись. |
-| Скриншоты смерти, Mod Menu | Не создавались. PNG ключевых ошибок UI E2E группы 3Б сохранены (`e2e-01-code-expired`, `e2e-03-empty-assignment-card`, `e2e-04-server-unavailable`, `e2e-06-start-rejected` и др.); смерти и Mod Menu не охвачены. |
+| Скриншоты смерти, Mod Menu | PNG смерти, возрождения и ошибок группы 3В сохранены (`e2e-07-death-screen`, `e2e-08-respawn-restarted`, `e2e-09-cancel-confirm`, `e2e-13-api-heartbeat-error` и др.), как и PNG ошибок группы 3Б. Для PNG E2E-13 реальный `LibriumScreen` открыт тестом поверх активного мира, чтобы показать живое сообщение об ошибке; сам сбой вызван автоматическим production heartbeat. Mod Menu не охвачен. |
 
 Добавление сценария требует объективной проверки состояния реального клиента и нового JUnit-доказательства; ручной результат нельзя выдавать за автоматический.
 
@@ -170,3 +191,4 @@ JUnit и метаданные Full-прогона: [TEST-client-full.xml](../spe
 - В логах настоящего клиента есть несвязанные с модом сообщения: отсутствие PerfLib/OSHI, ошибка анонимного Realms JWT FabricMC и предупреждение Loom об Anisotropic Filtering 0. Это не ошибки Librium Speedruns; тест не скрывает их и не считает любую строку ERROR автоматическим провалом мода.
 - Проверка выполнена на Windows 10 с видимым OpenGL-окном NVIDIA; отдельная виртуальная графика не создавалась.
 - Инструментальное покрытие клиентского процесса не объединено с JaCoCo ядра.
+- Группа 3В проверена только на изолированном loopback API и временном dedicated server с виртуальным `Player0`; production API, реальные аккаунты/credentials и реальный портал не использовались. E2E-16/18/19 и визуальная матрица в эту группу не входили.
