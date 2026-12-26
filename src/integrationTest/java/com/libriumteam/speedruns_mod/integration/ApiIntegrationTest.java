@@ -218,8 +218,10 @@ class ApiIntegrationTest {
         assertEquals(RunStateOwner.ApplyResult.CONFIRMED_START, owner.applyEventResponse(resume, session, resumed.run()));
         owner.resolveEvent(resume);
         assertTrue(owner.snapshot().locallyActive());
+        long resumedBase = resumed.run().elapsedMilliseconds();
+        assertEquals(resumedBase, owner.snapshot().elapsedMilliseconds());
         nanos.addAndGet(500_000_000L);
-        assertEquals(frozen + 500, owner.snapshot().elapsedMilliseconds());
+        assertEquals(resumedBase + 500, owner.snapshot().elapsedMilliseconds());
 
         RunData.EventProjection replay = RunData.parseEvent(f.event(run.id, startEventId, "start", null));
         assertTrue(replay.replayed()); assertEquals("running", replay.eventStatus()); assertEquals(resumed.run().revision(), replay.run().revision());
