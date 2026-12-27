@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 5.1
 [CmdletBinding(DefaultParameterSetName = 'Selected')]
 param(
     [Parameter(Position = 0, ParameterSetName = 'Selected')]
@@ -12,7 +12,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$matrix = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'mod-ci.json') -Raw | ConvertFrom-Json
+$runningOnWindows = $PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows
+$matrix = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'mod-ci.json') -Encoding UTF8 -Raw | ConvertFrom-Json
 
 if ($List -or (!$All -and !$Version)) {
     $matrix.versions | Format-Table @{Label = 'Minecraft'; Expression = { $_.minecraft }},
@@ -40,13 +41,13 @@ function Find-Jdk([int]$Major, [switch]$AllowNewer) {
     if ($AllowNewer) {
         $candidates += (Get-ChildItem Env: | Where-Object Name -Match '^JAVA_HOME_\d+(_X64)?$').Value
     }
-    $javac = if ($IsWindows) { 'javac.exe' } else { 'javac' }
+    $javac = if ($runningOnWindows) { 'javac.exe' } else { 'javac' }
     foreach ($command in Get-Command $javac -CommandType Application -All -ErrorAction SilentlyContinue) {
         $candidates += Split-Path -Parent (Split-Path -Parent $command.Source)
     }
 
     $roots = @(Join-Path $HOME '.jdks'; Join-Path $HOME '.sdkman/candidates/java')
-    if ($IsWindows -and $env:ProgramFiles) {
+    if ($runningOnWindows -and $env:ProgramFiles) {
         foreach ($vendor in @('Java', 'Eclipse Adoptium', 'Microsoft', 'Amazon Corretto', 'Zulu', 'BellSoft')) {
             $roots += Join-Path $env:ProgramFiles $vendor
         }
@@ -131,7 +132,7 @@ try {
         Push-Location -LiteralPath $project
         try {
             $PSNativeCommandUseErrorActionPreference = $false
-            if ($IsWindows) { & './gradlew.bat' @gradleArgs }
+            if ($runningOnWindows) { & './gradlew.bat' @gradleArgs }
             else { & sh './gradlew' @gradleArgs }
             if ($LASTEXITCODE -ne 0) { throw "Gradle failed for Minecraft $($target.minecraft) (exit $LASTEXITCODE)." }
         } finally {
