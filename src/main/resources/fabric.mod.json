@@ -10,7 +10,7 @@
   "contact": {
     "homepage": "https://libriumhub.com/speedruns"
   },
-  "license": "All-Rights-Reserved",
+  "license": "MIT",
   "icon": "assets/speedruns-mod/icon.png",
   "environment": "*",
   "entrypoints": {
